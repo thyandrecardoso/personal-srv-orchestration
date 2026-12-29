@@ -7,8 +7,6 @@ services:
     image: postgres:18-trixie
     container_name: postgres
     restart: unless-stopped
-    ports:
-      - 54321:5432
     volumes:
       - ${DATA_VOLUME_BASE_PATH}/postgres:/var/lib/postgresql
     environment:
@@ -83,27 +81,7 @@ services:
     labels:
       - traefik.enable=true
       - traefik.http.routers.nextcloud.rule=Host(`${NEXTCLOUD_HOST}`)
-      - traefik.http.routers.nextcloud.entrypoints=websecure
-      - traefik.http.routers.nextcloud.tls.certresolver=myresolver
-      # Middlewares
-      ## Proxy
-      ## https://github.com/azonictechnophile/nextcloud_on_docker/blob/4255c29e58f485ae1bad7f0ade61bb99b09e8c21/roles/docker_container/tasks/nginx.yml#L46
-      - traefik.http.middlewares.nextcloud.headers.referrerPolicy=no-referrer
-      - traefik.http.middlewares.nextcloud.headers.SSLRedirect=true
-      #- traefik.http.middlewares.nextcloud.headers.STSSeconds=15552001
-      #- traefik.http.middlewares.nextcloud.headers.STSSeconds=315360000
-      - traefik.http.middlewares.nextcloud.headers.browserXSSFilter=true
-      - traefik.http.middlewares.nextcloud.headers.contentTypeNosniff=true
-      #- traefik.http.middlewares.nextcloud.headers.forceSTSHeader=true
-      #- traefik.http.middlewares.nextcloud.headers.STSIncludeSubdomains=true
-      #- traefik.http.middlewares.nextcloud.headers.STSPreload=true
-      - traefik.http.middlewares.nextcloud.headers.customFrameOptionsValue=SAMEORIGIN
-      #- traefik.http.middlewares.nextcloud.headers.customRequestHeaders.X-Forwarded-Proto=https
-      ## CalDAV/CardDAV
-      ## https://docs.nextcloud.com/server/15/admin_manual/configuration_server/reverse_proxy_configuration.html#traefik
-      - traefik.http.middlewares.nextcloud-dav.redirectRegex.permanent=true
-      - traefik.http.middlewares.nextcloud-dav.redirectRegex.regex="https://(.*)/.well-known/(card|cal)dav"
-      - traefik.http.middlewares.nextcloud-dav.redirectRegex.replacement="https://$${1}/remote.php/dav/"
+      - traefik.http.routers.nextcloud.entrypoints=websecure,lan
     logging:
       driver: "none"
 
@@ -129,8 +107,6 @@ services:
     labels:
       - traefik.enable=true
       - traefik.http.routers.transmission.rule=Host(`${TRANSMISSION_HOST}`)
-      - traefik.http.routers.transmission.entrypoints=websecure
-      - traefik.http.routers.transmission.tls.certresolver=myresolver
     dns:
       - 1.1.1.1
       - 8.8.8.8
@@ -168,8 +144,6 @@ services:
     labels:
       - traefik.enable=true
       - traefik.http.routers.sonarr.rule=Host(`${SONARR_HOST}`)
-      - traefik.http.routers.sonarr.entrypoints=websecure
-      - traefik.http.routers.sonarr.tls.certresolver=myresolver
     dns:
       - 1.1.1.1
       - 8.8.8.8
@@ -195,8 +169,6 @@ services:
     labels:
       - traefik.enable=true
       - traefik.http.routers.radarr.rule=Host(`${RADARR_HOST}`)
-      - traefik.http.routers.radarr.entrypoints=websecure
-      - traefik.http.routers.radarr.tls.certresolver=myresolver
     dns:
       - 1.1.1.1
       - 8.8.8.8
@@ -222,8 +194,6 @@ services:
     labels:
       - traefik.enable=true
       - traefik.http.routers.bazarr.rule=Host(`${BAZARR_HOST}`)
-      - traefik.http.routers.bazarr.entrypoints=websecure
-      - traefik.http.routers.bazarr.tls.certresolver=myresolver
     dns:
       - 1.1.1.1
       - 8.8.8.8
@@ -243,8 +213,6 @@ services:
     labels:
       - traefik.enable=true
       - traefik.http.routers.prowlarr.rule=Host(`${PROWLARR_HOST}`)
-      - traefik.http.routers.prowlarr.entrypoints=websecure
-      - traefik.http.routers.prowlarr.tls.certresolver=myresolver
     depends_on:
       - flaresolverr
     dns:
@@ -281,10 +249,7 @@ services:
     labels:
       - traefik.enable=true
       - traefik.http.routers.jellyfin.rule=Host(`${JELLYFIN_HOST}`)
-      - traefik.http.routers.jellyfin.entrypoints=websecure
-      - traefik.http.routers.jellyfin.tls.certresolver=myresolver
-      - traefik.frontend.headers.forceSTSHeader=true
-      - traefik.frontend.headers.STSSeconds=31536000
+      - traefik.http.routers.jellyfin.entrypoints=websecure,lan
     environment:
       - JELLYFIN_PublishedServerUrl=https://${JELLYFIN_HOST}
     dns:
@@ -317,10 +282,6 @@ services:
     labels:
       - traefik.enable=true
       - traefik.http.routers.midarr.rule=Host(`${MIDARR_HOSTNAME}`)
-      - traefik.http.routers.midarr.entrypoints=websecure
-      - traefik.http.routers.midarr.tls.certresolver=myresolver
-      - traefik.frontend.headers.forceSTSHeader=true
-      - traefik.frontend.headers.STSSeconds=31536000
     depends_on:
       - postgres
       - radarr
@@ -344,10 +305,6 @@ services:
     labels:
       - traefik.enable=true
       - traefik.http.routers.cleanuparr.rule=Host(`${CLEANUPARR_HOSTNAME}`)
-      - traefik.http.routers.cleanuparr.entrypoints=websecure
-      - traefik.http.routers.cleanuparr.tls.certresolver=myresolver
-      - traefik.frontend.headers.forceSTSHeader=true
-      - traefik.frontend.headers.STSSeconds=31536000
     # Health check configuration
     healthcheck:
       test: [ "CMD", "curl", "-f", "http://localhost:11011/health" ]
@@ -369,46 +326,73 @@ services:
       - 8.8.4.4
 
   # https://github.com/traefik/traefik
-  # reverse proxy for our services. reads the labels, and adapts the configuration to correctly forward requests
-  # according to the host names.
+  # reverse proxy for our services.
+  # - websecure (:4443 on host) receives WAN 443 port-forwarded from router (opt-in via entrypoints=websecure,lan).
+  # - lan (:4444 on host, default entrypoint) receives LAN 443 redirected by lan-443 (unreachable from WAN).
   traefik:
-    image: traefik:v2.7
+    image: traefik:v3.8
     container_name: traefik
     restart: unless-stopped
     command:
       #- --log.level=DEBUG
-      - --api.insecure=true
+      - --api.dashboard=true
       - --providers.docker=true
       - --providers.docker.exposedbydefault=false
       - --entrypoints.websecure.address=:443
-      - --certificatesresolvers.myresolver.acme.tlschallenge=true
+      - --entrypoints.websecure.http.tls.certresolver=myresolver
+      - --entrypoints.websecure.http.tls.domains[0].main=${BASE_DOMAIN:-andrecardoso.eu}
+      - --entrypoints.websecure.http.tls.domains[0].sans=*.${BASE_DOMAIN:-andrecardoso.eu}
+      - --entrypoints.lan.address=:8443
+      - --entrypoints.lan.asDefault=true
+      - --entrypoints.lan.http.tls.certresolver=myresolver
+      - --entrypoints.lan.http.tls.domains[0].main=${BASE_DOMAIN:-andrecardoso.eu}
+      - --entrypoints.lan.http.tls.domains[0].sans=*.${BASE_DOMAIN:-andrecardoso.eu}
+      - --certificatesresolvers.myresolver.acme.dnschallenge.provider=dynadot
+      - --certificatesresolvers.myresolver.acme.dnschallenge.resolvers=1.1.1.1:53,8.8.8.8:53
       #- --certificatesresolvers.myresolver.acme.caserver=https://acme-staging-v02.api.letsencrypt.org/directory
       - --certificatesresolvers.myresolver.acme.email=${ACME_EMAIL}
       - --certificatesresolvers.myresolver.acme.storage=/letsencrypt/acme.json
+    environment:
+      - DYNADOT_API_KEY=${DYNADOT_API_KEY}
+      - DYNADOT_API_SECRET=${DYNADOT_API_SECRET}
     extra_hosts:
-      - host.docker.internal:172.17.0.1 # Required to be able to route into "host" network mode containers
+      - host.docker.internal:192.168.1.200 # Required to route into "host" network mode containers (e.g. adguardhome)
     ports:
       - 4443:443
-      - 8080:8080
+      - 0.0.0.0:4444:8443
     volumes:
       - ${DATA_VOLUME_BASE_PATH}/traefik/letsencrypt:/letsencrypt
       - ${DATA_VOLUME_BASE_PATH}/traefik/basic-auth:/basic-auth
       - /var/run/docker.sock:/var/run/docker.sock:ro
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.traefik.rule=Host(`${TRAEFIK_HOST:-traefik.andrecardoso.eu}`)
+      - traefik.http.routers.traefik.service=api@internal
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
+      - 8.8.4.4
 
   # runs internet speed tests and keeps track of results
   speedtest:
     image: lscr.io/linuxserver/speedtest-tracker:latest
     container_name: speedtest
     restart: unless-stopped
-    ports:
-        - 8765:80/tcp
+    expose:
+      - 80
     environment:
       - PUID=1000
       - PGID=1000
       - APP_KEY=${SPEEDTEST_APP_KEY}
+      - APP_URL=https://${SPEEDTEST_HOST:-speedtest.andrecardoso.eu}
+      - ASSET_URL=https://${SPEEDTEST_HOST:-speedtest.andrecardoso.eu}
       - SPEEDTEST_SCHEDULE="0 */2 * * *"
     volumes:
       - ${DATA_VOLUME_BASE_PATH}/speedtest/config:/config
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.speedtest.rule=Host(`${SPEEDTEST_HOST:-speedtest.andrecardoso.eu}`)
+      - traefik.http.services.speedtest.loadbalancer.server.port=80
 
   # Local split-horizon DNS (and optional LAN DHCP server)
   # First-run setup wizard: http://192.168.1.200:3000
@@ -425,9 +409,13 @@ services:
     volumes:
       - ${DATA_VOLUME_BASE_PATH}/adguardhome/work:/opt/adguardhome/work
       - ${DATA_VOLUME_BASE_PATH}/adguardhome/conf:/opt/adguardhome/conf
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.adguardhome.rule=Host(`${ADGUARD_HOST:-adguard.andrecardoso.eu}`)
+      - traefik.http.services.adguardhome.loadbalancer.server.port=8083
 
 
-  # Redirect LAN HTTPS traffic to Traefik.
+  # Redirect LAN HTTPS traffic to Traefik's LAN-only entrypoint (:4444).
   lan-443:
     image: alpine:3.22
     container_name: lan-443
@@ -450,13 +438,19 @@ services:
       - |
         apk add --no-cache iptables iptables-legacy
         
-        rule() {
+        rule_for_port() {
+          target_port="$$1"
+          shift
           iptables-legacy -w -t nat "$$@" \
             -i bond0 \
             -s 192.168.1.0/24 \
             -d 192.168.1.200/32 \
             -p tcp --dport 443 \
-            -j REDIRECT --to-ports 4443
+            -j REDIRECT --to-ports "$$target_port"
+        }
+        
+        rule() {
+          rule_for_port 4444 "$$@"
         }
         
         cleanup() {
@@ -468,6 +462,11 @@ services:
         
         trap 'exit 0' TERM INT
         trap cleanup EXIT
+        
+        while rule_for_port 4443 -C PREROUTING >/dev/null 2>&1; do
+          rule_for_port 4443 -D PREROUTING || break
+          echo "lan-443: legacy 4443 NAT rule removed"
+        done
         
         while :; do
           if ! rule -C PREROUTING >/dev/null 2>&1; then
