@@ -340,13 +340,11 @@ services:
       - --providers.docker.exposedbydefault=false
       - --entrypoints.websecure.address=:443
       - --entrypoints.websecure.http.tls.certresolver=myresolver
-      - --entrypoints.websecure.http.tls.domains[0].main=${BASE_DOMAIN:-andrecardoso.eu}
-      - --entrypoints.websecure.http.tls.domains[0].sans=*.${BASE_DOMAIN:-andrecardoso.eu}
+      - --entrypoints.websecure.http.tls.domains[0].main=*.${BASE_DOMAIN:-andrecardoso.eu}
       - --entrypoints.lan.address=:8443
       - --entrypoints.lan.asDefault=true
       - --entrypoints.lan.http.tls.certresolver=myresolver
-      - --entrypoints.lan.http.tls.domains[0].main=${BASE_DOMAIN:-andrecardoso.eu}
-      - --entrypoints.lan.http.tls.domains[0].sans=*.${BASE_DOMAIN:-andrecardoso.eu}
+      - --entrypoints.lan.http.tls.domains[0].main=*.${BASE_DOMAIN:-andrecardoso.eu}
       - --certificatesresolvers.myresolver.acme.dnschallenge.provider=dynadot
       - --certificatesresolvers.myresolver.acme.dnschallenge.resolvers=1.1.1.1:53,8.8.8.8:53
       #- --certificatesresolvers.myresolver.acme.caserver=https://acme-staging-v02.api.letsencrypt.org/directory
@@ -355,6 +353,8 @@ services:
     environment:
       - DYNADOT_API_KEY=${DYNADOT_API_KEY}
       - DYNADOT_API_SECRET=${DYNADOT_API_SECRET}
+      - DYNADOT_PROPAGATION_TIMEOUT=900
+      - DYNADOT_POLLING_INTERVAL=15
     extra_hosts:
       - host.docker.internal:192.168.1.200 # Required to route into "host" network mode containers (e.g. adguardhome)
     ports:
