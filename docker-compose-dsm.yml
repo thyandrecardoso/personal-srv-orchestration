@@ -410,6 +410,22 @@ services:
     volumes:
       - ${DATA_VOLUME_BASE_PATH}/speedtest/config:/config
 
+  # Local split-horizon DNS (and optional LAN DHCP server)
+  # First-run setup wizard: http://192.168.1.200:3000
+  # Set Admin Web UI to port 8083 (avoid port 80 used by DSM) and DNS server to port 53.
+  adguardhome:
+    image: adguard/adguardhome:latest
+    container_name: adguardhome
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+    restart: unless-stopped
+    environment:
+      - TZ=Europe/Lisbon
+    volumes:
+      - ${DATA_VOLUME_BASE_PATH}/adguardhome/work:/opt/adguardhome/work
+      - ${DATA_VOLUME_BASE_PATH}/adguardhome/conf:/opt/adguardhome/conf
+
 
   # Redirect LAN HTTPS traffic to Traefik.
   lan-443:
