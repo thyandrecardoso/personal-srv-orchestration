@@ -257,35 +257,34 @@ services:
       - 8.8.8.8
       - 8.8.4.4
 
-  # another media server...
-  midarr:
-    image: ghcr.io/midarrlabs/midarr-server:latest
-    container_name: midarr
+  # Public media request portal (Jellyfin auth -> internal Sonarr/Radarr)
+  seerr:
+    image: ghcr.io/seerr-team/seerr:latest
+    init: true
+    container_name: seerr
     restart: unless-stopped
     expose:
-      - 4000
-    volumes:
-      - ${DATA_VOLUME_BASE_PATH}/media_services/MEDIA:/MEDIA:ro
+      - 5055
     environment:
-      - APP_URL=https://${MIDARR_HOSTNAME}
-      - DB_USERNAME=midarr
-      - DB_PASSWORD=${MIDARR_POSTGRES_PASSWORD}
-      - DB_DATABASE=midarr
-      - DB_HOSTNAME=postgres
-      - SETUP_ADMIN_EMAIL=${MIDARR_ADMIN_EMAIL}
-      - SETUP_ADMIN_NAME=${MIDARR_ADMIN_USERNAME}
-      - SETUP_ADMIN_PASSWORD=${MIDARR_ADMIN_PASSWORD} # minimum length 1
-      - RADARR_BASE_URL=radarr:7878
-      - RADARR_API_KEY=${MIDARR_RADARR_API_KEY}
-      - SONARR_BASE_URL=sonarr:8989
-      - SONARR_API_KEY=${MIDARR_SONARR_API_KEY}
+      - TZ=Europe/Lisbon
+      - LOG_LEVEL=info
+    volumes:
+      - ${DATA_VOLUME_BASE_PATH}/media_services/seerr/config:/app/config
+    healthcheck:
+      test: [ "CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:5055/api/v1/settings/public || exit 1" ]
+      start_period: 20s
+      timeout: 3s
+      interval: 30s
+      retries: 3
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     labels:
       - traefik.enable=true
-      - traefik.http.routers.midarr.rule=Host(`${MIDARR_HOSTNAME}`)
-    depends_on:
-      - postgres
-      - radarr
-      - sonarr
+      - traefik.http.routers.seerr.rule=Host(`${SEERR_HOST}`)
+      - traefik.http.routers.seerr.entrypoints=websecure,lan
+      - traefik.http.services.seerr.loadbalancer.server.port=5055
 
   cleanuparr:
     image: ghcr.io/cleanuparr/cleanuparr:latest
