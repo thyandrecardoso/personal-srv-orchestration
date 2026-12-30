@@ -13,6 +13,29 @@ services:
       - POSTGRES_USER=${POSTGRES_USER}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
 
+  # Daily uncompressed SQL dumps of Nextcloud's Postgres 18 DB for Restic block deduplication
+  postgres-backup:
+    image: prodrigestivill/postgres-backup-local:18-alpine
+    container_name: postgres-backup
+    restart: unless-stopped
+    depends_on:
+      - postgres
+    volumes:
+      - ${DATA_VOLUME_BASE_PATH}/postgres_backups:/backups
+    environment:
+      - POSTGRES_HOST=postgres
+      - POSTGRES_DB=nextcloud
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_EXTRA_OPTS=-Z0
+      - BACKUP_SUFFIX=.sql
+      - SCHEDULE=0 30 2 * * *
+      - TZ=Europe/Lisbon
+      - BACKUP_ON_START=TRUE
+      - BACKUP_KEEP_DAYS=3
+      - BACKUP_KEEP_WEEKS=1
+      - BACKUP_KEEP_MONTHS=1
+
   # a key value store; acts as cache for NextCloud
   redis:
     image: redis:6
@@ -412,6 +435,34 @@ services:
       - traefik.enable=true
       - traefik.http.routers.adguardhome.rule=Host(`${ADGUARD_HOST}`)
       - traefik.http.services.adguardhome.loadbalancer.server.port=8083
+
+  # Deduplicated, encrypted Restic backups + Web UI (LAN-only)
+  backrest:
+    image: ghcr.io/garethgeorge/backrest:latest
+    container_name: backrest
+    hostname: wall-e
+    restart: unless-stopped
+    expose:
+      - 9898
+    environment:
+      - BACKREST_DATA=/data
+      - BACKREST_CONFIG=/config/config.json
+      - XDG_CACHE_HOME=/cache
+      - TMPDIR=/tmp
+      - TZ=Europe/Lisbon
+    volumes:
+      - ${DATA_VOLUME_BASE_PATH}/backrest/data:/data
+      - ${DATA_VOLUME_BASE_PATH}/backrest/config:/config
+      - ${DATA_VOLUME_BASE_PATH}/backrest/cache:/cache
+      - ${DATA_VOLUME_BASE_PATH}/backrest/tmp:/tmp
+      - ${DATA_VOLUME_BASE_PATH}/backrest/restores:/restores
+      - ${LOCAL_BACKUP_REPO_PATH}:/repos
+      - ${DATA_VOLUME_BASE_PATH}:/userdata:ro
+      - ./:/orchestration:ro
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.backrest.rule=Host(`${BACKREST_HOST}`)
+      - traefik.http.services.backrest.loadbalancer.server.port=9898
 
 
   # Redirect LAN HTTPS traffic to Traefik's LAN-only entrypoint (:4444).
