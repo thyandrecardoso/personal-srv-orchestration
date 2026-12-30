@@ -1,4 +1,10 @@
-version: '2'
+name: personal-srv-orchestration
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
 
 services:
 
@@ -7,9 +13,11 @@ services:
     image: postgres:18-trixie
     container_name: postgres
     restart: unless-stopped
+    logging: *default-logging
     volumes:
       - ${DATA_VOLUME_BASE_PATH}/postgres:/var/lib/postgresql
     environment:
+      - TZ=Europe/Lisbon
       - POSTGRES_USER=${POSTGRES_USER}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
 
@@ -18,6 +26,7 @@ services:
     image: prodrigestivill/postgres-backup-local:18-alpine
     container_name: postgres-backup
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
       - postgres
     volumes:
@@ -38,12 +47,11 @@ services:
 
   # a key value store; acts as cache for NextCloud
   redis:
-    image: redis:6
+    image: redis:8-alpine
     container_name: redis
-    command: redis-server --requirepass somedummypass # this is not exposed and used only in this internal network. It is required because of nextcloud
+    command: redis-server --requirepass ${REDIS_PASSWORD}
     restart: unless-stopped
-    logging:
-      driver: "none"
+    logging: *default-logging
 
   # maintenance processes that must be run regularly in order for Nextcloud to run properly
   # same image used for the actual nextcloud service below
@@ -51,6 +59,7 @@ services:
     image: nextcloud:35-fpm-alpine
     container_name: nextcloud-cron
     restart: unless-stopped
+    logging: *default-logging
     volumes:
       - ${DATA_VOLUME_BASE_PATH}/nextcloud:/var/www/html
       - /etc/localtime:/etc/localtime:ro
@@ -61,12 +70,10 @@ services:
       - POSTGRES_USER=${POSTGRES_USER}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - REDIS_HOST=redis
-      - REDIS_HOST_PASSWORD=somedummypass
+      - REDIS_HOST_PASSWORD=${REDIS_PASSWORD}
     depends_on:
       - postgres
       - redis
-    logging:
-      driver: "none"
 
   # a Dropbox alternative, self-hosted
   # example for adding missing indices after update: `docker exec --user www-data nextcloud php occ db:add-missing-indices`
@@ -74,6 +81,7 @@ services:
     image: nextcloud:35-fpm-alpine
     container_name: nextcloud
     restart: unless-stopped
+    logging: *default-logging
     volumes:
       - ${DATA_VOLUME_BASE_PATH}/nextcloud:/var/www/html
       - /etc/localtime:/etc/localtime:ro
@@ -83,20 +91,19 @@ services:
       - POSTGRES_USER=${POSTGRES_USER}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - REDIS_HOST=redis
-      - REDIS_HOST_PASSWORD=somedummypass
+      - REDIS_HOST_PASSWORD=${REDIS_PASSWORD}
     depends_on:
       - postgres
       - redis
       - nextcloud-cron
       - nginx-nextcloud-fpm-front
-    logging:
-      driver: "none"
 
   # the actual php server for NextCloud
   nginx-nextcloud-fpm-front:
     build: ./nginx-nextcloud-fpm-front-x86
     container_name: nginx-nextcloud-fpm-front
     restart: unless-stopped
+    logging: *default-logging
     volumes:
       - ${DATA_VOLUME_BASE_PATH}/nextcloud:/var/www/html:ro
     expose:
@@ -105,16 +112,15 @@ services:
       - traefik.enable=true
       - traefik.http.routers.nextcloud.rule=Host(`${NEXTCLOUD_HOST}`)
       - traefik.http.routers.nextcloud.entrypoints=websecure,lan
-    logging:
-      driver: "none"
 
   # torrent client
   transmission:
-    image: linuxserver/transmission:latest
+    image: lscr.io/linuxserver/transmission:latest
     container_name: transmission
     restart: unless-stopped
+    logging: *default-logging
     environment:
-      - TZ=Europe/London
+      - TZ=Europe/Lisbon
       - PUID=0
       - PGID=0
       - USER=${TRANSMISSION_USER}
@@ -140,7 +146,9 @@ services:
     image: ghcr.io/flaresolverr/flaresolverr:latest
     container_name: flaresolverr
     restart: unless-stopped
+    logging: *default-logging
     environment:
+      - TZ=Europe/Lisbon
       - CAPTCHA_SOLVER=none
     dns:
       - 1.1.1.1
@@ -149,11 +157,12 @@ services:
 
   # to look for TV series
   sonarr:
-    image: linuxserver/sonarr:latest
+    image: lscr.io/linuxserver/sonarr:latest
     container_name: sonarr
     restart: unless-stopped
+    logging: *default-logging
     environment:
-      - TZ=Europe/London
+      - TZ=Europe/Lisbon
       - PUID=0
       - PGID=0
     depends_on:
@@ -174,11 +183,12 @@ services:
 
   # to look for movies
   radarr:
-    image: linuxserver/radarr:latest
+    image: lscr.io/linuxserver/radarr:latest
     container_name: radarr
     restart: unless-stopped
+    logging: *default-logging
     environment:
-      - TZ=Europe/London
+      - TZ=Europe/Lisbon
       - PUID=0
       - PGID=0
     depends_on:
@@ -199,11 +209,12 @@ services:
 
   # subtitle download with integration with radarr and sonarr
   bazarr:
-    image: linuxserver/bazarr:latest
+    image: lscr.io/linuxserver/bazarr:latest
     container_name: bazarr
     restart: unless-stopped
+    logging: *default-logging
     environment:
-      - TZ=Europe/London
+      - TZ=Europe/Lisbon
       - PUID=0
       - PGID=0
     depends_on:
@@ -224,9 +235,10 @@ services:
 
   # like jackett, an indexer manager but it connects via API to radarr and sonarr in order so sync the indexers
   prowlarr:
-    image: ghcr.io/linuxserver/prowlarr:develop
+    image: lscr.io/linuxserver/prowlarr:latest
     container_name: prowlarr
     restart: unless-stopped
+    logging: *default-logging
     environment:
       - TZ=Europe/Lisbon
     volumes:
@@ -244,11 +256,12 @@ services:
       - 8.8.4.4
 
   # Syncs configurations from https://trash-guides.info into sonarr and radarr
-  # debug/test examples:  docker-compose -f docker-compose-dsm.yml run --rm recyclarr radarr --debug
+  # debug/test examples: docker compose -f docker-compose-dsm.yml run --rm recyclarr sync --debug
   recyclarr:
     image: ghcr.io/recyclarr/recyclarr:7
     container_name: recyclarr
     init: true
+    logging: *default-logging
     volumes:
       - ${DATA_VOLUME_BASE_PATH}/media_services/recyclarr/config:/config
     environment:
@@ -259,8 +272,8 @@ services:
     image: jellyfin/jellyfin
     container_name: jellyfin
     restart: unless-stopped
+    logging: *default-logging
     user: 0:0
-    privileged: true
     expose:
       - 8096
     volumes:
@@ -274,6 +287,7 @@ services:
       - traefik.http.routers.jellyfin.rule=Host(`${JELLYFIN_HOST}`)
       - traefik.http.routers.jellyfin.entrypoints=websecure,lan
     environment:
+      - TZ=Europe/Lisbon
       - JELLYFIN_PublishedServerUrl=https://${JELLYFIN_HOST}
     dns:
       - 1.1.1.1
@@ -286,6 +300,7 @@ services:
     init: true
     container_name: seerr
     restart: unless-stopped
+    logging: *default-logging
     expose:
       - 5055
     environment:
@@ -313,6 +328,7 @@ services:
     image: ghcr.io/cleanuparr/cleanuparr:latest
     container_name: cleanuparr
     restart: unless-stopped
+    logging: *default-logging
     expose:
       - 11011
     volumes:
@@ -323,7 +339,7 @@ services:
       - PUID=1000
       - PGID=1000
       - UMASK=022
-      - TZ=Etc/UTC
+      - TZ=Europe/Lisbon
     labels:
       - traefik.enable=true
       - traefik.http.routers.cleanuparr.rule=Host(`${CLEANUPARR_HOSTNAME}`)
@@ -340,6 +356,9 @@ services:
     image: qmcgaw/ddns-updater
     container_name: ddns-updater
     restart: unless-stopped
+    logging: *default-logging
+    environment:
+      - TZ=Europe/Lisbon
     volumes:
       - ${DATA_VOLUME_BASE_PATH}/noip/config:/updater/data # must supply a valid configuration file inside this folder, otherwise refer to the image on how to build one first.
     dns:
@@ -355,6 +374,7 @@ services:
     image: traefik:v3.8
     container_name: traefik
     restart: unless-stopped
+    logging: *default-logging
     command:
       #- --log.level=DEBUG
       - --api.dashboard=true
@@ -373,6 +393,7 @@ services:
       - --certificatesresolvers.myresolver.acme.email=${ACME_EMAIL}
       - --certificatesresolvers.myresolver.acme.storage=/letsencrypt/acme.json
     environment:
+      - TZ=Europe/Lisbon
       - DYNADOT_API_KEY=${DYNADOT_API_KEY}
       - DYNADOT_API_SECRET=${DYNADOT_API_SECRET}
       - DYNADOT_PROPAGATION_TIMEOUT=900
@@ -400,9 +421,11 @@ services:
     image: lscr.io/linuxserver/speedtest-tracker:latest
     container_name: speedtest
     restart: unless-stopped
+    logging: *default-logging
     expose:
       - 80
     environment:
+      - TZ=Europe/Lisbon
       - PUID=1000
       - PGID=1000
       - APP_KEY=${SPEEDTEST_APP_KEY}
@@ -426,6 +449,7 @@ services:
     cap_add:
       - NET_ADMIN
     restart: unless-stopped
+    logging: *default-logging
     environment:
       - TZ=Europe/Lisbon
     volumes:
@@ -442,6 +466,7 @@ services:
     container_name: backrest
     hostname: wall-e
     restart: unless-stopped
+    logging: *default-logging
     expose:
       - 9898
     environment:
@@ -473,6 +498,7 @@ services:
     cap_add:
       - NET_ADMIN
     restart: unless-stopped
+    logging: *default-logging
     stop_grace_period: 15s
 
     volumes:
