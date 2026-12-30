@@ -83,6 +83,9 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - REDIS_HOST=redis
       - REDIS_HOST_PASSWORD=${REDIS_PASSWORD}
+      - OVERWRITEPROTOCOL=https
+      - OVERWRITECLIURL=https://${NEXTCLOUD_HOST}
+      - TRUSTED_PROXIES=127.0.0.1 ::1 172.16.0.0/12
     depends_on:
       - postgres
       - redis
@@ -107,6 +110,9 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - REDIS_HOST=redis
       - REDIS_HOST_PASSWORD=${REDIS_PASSWORD}
+      - OVERWRITEPROTOCOL=https
+      - OVERWRITECLIURL=https://${NEXTCLOUD_HOST}
+      - TRUSTED_PROXIES=127.0.0.1 ::1 172.16.0.0/12
     depends_on:
       - postgres
       - redis
@@ -422,9 +428,12 @@ services:
   #      needing public DNS records).
   #    - `DYNADOT_PROPAGATION_TIMEOUT=900` (15m) accommodates Dynadot's slow authoritative zone reloads,
   #      polled directly against `1.1.1.1:53` and `8.8.8.8:53`.
-  # 3. Host-network routing:
+  # 3. Host-network & internal hairpin routing:
   #    - `extra_hosts: host.docker.internal:192.168.1.200` (example NAS LAN IPv4) lets Traefik proxy
   #      into `network_mode: host` containers such as `adguardhome` (`:8083`).
+  #    - `networks.default.aliases: [${NEXTCLOUD_HOST}]` resolves `https://${NEXTCLOUD_HOST}` inside the
+  #      Docker bridge network directly to Traefik's `:443` (`websecure`) listener so Nextcloud's self-checks
+  #      work when the ISP router lacks NAT loopback and host `:443` is occupied by DSM.
   traefik:
     image: traefik:v3.8
     container_name: traefik
@@ -455,6 +464,10 @@ services:
       - DYNADOT_POLLING_INTERVAL=15
     extra_hosts:
       - host.docker.internal:192.168.1.200
+    networks:
+      default:
+        aliases:
+          - ${NEXTCLOUD_HOST}
     ports:
       - 4443:443
       - 0.0.0.0:4444:8443
