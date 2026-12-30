@@ -1,3 +1,7 @@
 *.idea
 *.swp
+.zvec-grep/
 *.env
+.env.*
+!.env.example
+secrets.yml

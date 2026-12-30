@@ -1,5 +1,9 @@
+# Pinned project name keeps the `personal-srv-orchestration_default` Docker bridge network stable
+# regardless of which directory on Synology DSM hosts this repository.
 name: personal-srv-orchestration
 
+# Cap container logs (~30 MB max per service) because Synology Container Manager stores `json-file`
+# logs on the DSM volume hosting its `@docker/containers` directory.
 x-logging: &default-logging
   driver: json-file
   options:
@@ -8,7 +12,14 @@ x-logging: &default-logging
 
 services:
 
-  # a DB server; the underlying DB for NextCloud
+  # ============================================================================
+  # Personal Cloud (Nextcloud 35 + Postgres 18 + Redis 8 + Nginx FastCGI Front)
+  # ============================================================================
+
+  # Primary relational database (used by Nextcloud).
+  # IMPORTANT: `POSTGRES_USER` and `POSTGRES_PASSWORD` are read ONLY when `initdb` initializes an
+  # empty `/var/lib/postgresql` directory (and on every dump by `postgres-backup`). Changing `.env`
+  # later does NOT update existing PostgreSQL roles; rotate a role via `\password <role>` in `psql`.
   postgres:
     image: postgres:18-trixie
     container_name: postgres
@@ -17,11 +28,13 @@ services:
     volumes:
       - ${DATA_VOLUME_BASE_PATH}/postgres:/var/lib/postgresql
     environment:
-      - TZ=Europe/Lisbon
+      - TZ=${TZ}
       - POSTGRES_USER=${POSTGRES_USER}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
 
-  # Daily full-cluster SQL dumps (all DBs, schemas, and roles) of Postgres 18
+  # Daily `pg_dumpall` (`POSTGRES_CLUSTER=TRUE`) of all databases, schemas, and roles at 02:30.
+  # Configure Backrest separately (e.g. at 03:00 in its Web UI) to snapshot `postgres_backups`
+  # while excluding the live `/postgres` data directory so backups never read mid-write DB files.
   postgres-backup:
     image: prodrigestivill/postgres-backup-local:18-alpine
     container_name: postgres-backup
@@ -39,13 +52,13 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - POSTGRES_EXTRA_OPTS=
       - SCHEDULE=0 30 2 * * *
-      - TZ=Europe/Lisbon
+      - TZ=${TZ}
       - BACKUP_ON_START=TRUE
       - BACKUP_KEEP_DAYS=3
       - BACKUP_KEEP_WEEKS=1
       - BACKUP_KEEP_MONTHS=1
 
-  # a key value store; acts as cache for NextCloud
+  # In-memory cache and transactional file locking for Nextcloud.
   redis:
     image: redis:8-alpine
     container_name: redis
@@ -53,8 +66,7 @@ services:
     restart: unless-stopped
     logging: *default-logging
 
-  # maintenance processes that must be run regularly in order for Nextcloud to run properly
-  # same image used for the actual nextcloud service below
+  # Background cron runner (`cron.php` every 5 minutes) sharing Nextcloud's `/var/www/html` volume.
   nextcloud-cron:
     image: nextcloud:35-fpm-alpine
     container_name: nextcloud-cron
@@ -75,8 +87,11 @@ services:
       - postgres
       - redis
 
-  # a Dropbox alternative, self-hosted
-  # example for adding missing indices after update: `docker exec --user www-data nextcloud php occ db:add-missing-indices`
+  # Self-hosted file sync & collaboration (PHP-FPM backend; no built-in HTTP server).
+  # Note: `POSTGRES_*` env vars only seed initial setup; runtime DB user and password live in
+  # `config/config.php` (`dbuser` / `dbpassword`), so rotating Nextcloud's DB role requires updating
+  # `config/config.php` as well (whereas `REDIS_HOST_PASSWORD` is read dynamically on every start).
+  # Maintenance helper: `sudo docker exec --user www-data nextcloud php occ db:add-missing-indices`
   nextcloud:
     image: nextcloud:35-fpm-alpine
     container_name: nextcloud
@@ -98,7 +113,9 @@ services:
       - nextcloud-cron
       - nginx-nextcloud-fpm-front
 
-  # the actual php server for NextCloud
+  # Nginx HTTP frontend for `nextcloud:fpm-alpine`: serves static assets directly from the read-only
+  # volume, handles HSTS and `/.well-known/caldav|carddav` redirects in `nginx.conf`, and forwards
+  # PHP requests over FastCGI to `nextcloud:9000`. Exposed on both WAN (`websecure`) and LAN (`lan`).
   nginx-nextcloud-fpm-front:
     build: ./nginx-nextcloud-fpm-front-x86
     container_name: nginx-nextcloud-fpm-front
@@ -113,14 +130,21 @@ services:
       - traefik.http.routers.nextcloud.rule=Host(`${NEXTCLOUD_HOST}`)
       - traefik.http.routers.nextcloud.entrypoints=websecure,lan
 
-  # torrent client
+  # ============================================================================
+  # Media Automation, Public Requests & Streaming
+  # - `transmission`, `sonarr`, `radarr`, and `bazarr` mount the same parent `/MEDIA` directory so
+  #   completed downloads import via instant atomic hardlinks/moves rather than slow cross-mount copies.
+  # - Explicit public `dns:` entries avoid circular startup dependencies on local `adguardhome`.
+  # ============================================================================
+
+  # BitTorrent client (Web UI is LAN-only; peer port 51413 TCP/UDP is published on the host).
   transmission:
     image: lscr.io/linuxserver/transmission:latest
     container_name: transmission
     restart: unless-stopped
     logging: *default-logging
     environment:
-      - TZ=Europe/Lisbon
+      - TZ=${TZ}
       - PUID=0
       - PGID=0
       - USER=${TRANSMISSION_USER}
@@ -141,28 +165,28 @@ services:
       - 8.8.8.8
       - 8.8.4.4
 
+  # Headless browser proxy used by Prowlarr to bypass Cloudflare challenges on indexers (internal HTTP API only).
   flaresolverr:
-    # DockerHub mirror flaresolverr/flaresolverr:latest
     image: ghcr.io/flaresolverr/flaresolverr:latest
     container_name: flaresolverr
     restart: unless-stopped
     logging: *default-logging
     environment:
-      - TZ=Europe/Lisbon
+      - TZ=${TZ}
       - CAPTCHA_SOLVER=none
     dns:
       - 1.1.1.1
       - 8.8.8.8
       - 8.8.4.4
 
-  # to look for TV series
+  # TV series PVR & library manager (LAN-only).
   sonarr:
     image: lscr.io/linuxserver/sonarr:latest
     container_name: sonarr
     restart: unless-stopped
     logging: *default-logging
     environment:
-      - TZ=Europe/Lisbon
+      - TZ=${TZ}
       - PUID=0
       - PGID=0
     depends_on:
@@ -181,14 +205,14 @@ services:
       - 8.8.8.8
       - 8.8.4.4
 
-  # to look for movies
+  # Movie PVR & library manager (LAN-only).
   radarr:
     image: lscr.io/linuxserver/radarr:latest
     container_name: radarr
     restart: unless-stopped
     logging: *default-logging
     environment:
-      - TZ=Europe/Lisbon
+      - TZ=${TZ}
       - PUID=0
       - PGID=0
     depends_on:
@@ -207,14 +231,14 @@ services:
       - 8.8.8.8
       - 8.8.4.4
 
-  # subtitle download with integration with radarr and sonarr
+  # Automated subtitle manager integrated with Sonarr and Radarr (LAN-only).
   bazarr:
     image: lscr.io/linuxserver/bazarr:latest
     container_name: bazarr
     restart: unless-stopped
     logging: *default-logging
     environment:
-      - TZ=Europe/Lisbon
+      - TZ=${TZ}
       - PUID=0
       - PGID=0
     depends_on:
@@ -233,14 +257,14 @@ services:
       - 8.8.8.8
       - 8.8.4.4
 
-  # like jackett, an indexer manager but it connects via API to radarr and sonarr in order so sync the indexers
+  # Central indexer manager that syncs indexers to Sonarr and Radarr via API (LAN-only).
   prowlarr:
     image: lscr.io/linuxserver/prowlarr:latest
     container_name: prowlarr
     restart: unless-stopped
     logging: *default-logging
     environment:
-      - TZ=Europe/Lisbon
+      - TZ=${TZ}
     volumes:
       - ${DATA_VOLUME_BASE_PATH}/media_services/prowlarr/config:/config
     expose:
@@ -255,8 +279,11 @@ services:
       - 8.8.8.8
       - 8.8.4.4
 
-  # Syncs configurations from https://trash-guides.info into sonarr and radarr
-  # debug/test examples: docker compose -f docker-compose-dsm.yml run --rm recyclarr sync --debug
+  # One-shot CLI tool (no `restart:` policy) that syncs TRaSH-Guides quality profiles & custom formats
+  # into Sonarr and Radarr. Copy `recyclarr_config.yml` to
+  # `${DATA_VOLUME_BASE_PATH}/media_services/recyclarr/config/recyclarr.yml`, populate `secrets.yml`
+  # and match profile names (see header in `recyclarr_config.yml`), then run:
+  # `sudo docker compose -f docker-compose-dsm.yml run --rm recyclarr sync`
   recyclarr:
     image: ghcr.io/recyclarr/recyclarr:7
     container_name: recyclarr
@@ -265,9 +292,14 @@ services:
     volumes:
       - ${DATA_VOLUME_BASE_PATH}/media_services/recyclarr/config:/config
     environment:
-      - TZ=Europe/Lisbon
+      - TZ=${TZ}
 
-  # a media server like Plex
+  # Media streaming server exposed on both WAN (`websecure`) and LAN (`lan`).
+  # Hardware acceleration on Synology DS920+ (Intel Celeron J4125 / UHD Graphics 600):
+  # - Passes `/dev/dri/renderD128` into the container for Intel Quick Sync (QSV / VA-API) hardware
+  #   video decoding, HDR-to-SDR tone-mapping, and H.264/HEVC encoding.
+  # - Runs as `user: 0:0` so Jellyfin can open DSM's `/dev/dri/renderD128` node without `privileged: true`.
+  # - Mounts `/media` read-only (`:ro`) so Jellyfin cannot modify or delete library files.
   jellyfin:
     image: jellyfin/jellyfin
     container_name: jellyfin
@@ -287,14 +319,17 @@ services:
       - traefik.http.routers.jellyfin.rule=Host(`${JELLYFIN_HOST}`)
       - traefik.http.routers.jellyfin.entrypoints=websecure,lan
     environment:
-      - TZ=Europe/Lisbon
+      - TZ=${TZ}
       - JELLYFIN_PublishedServerUrl=https://${JELLYFIN_HOST}
     dns:
       - 1.1.1.1
       - 8.8.8.8
       - 8.8.4.4
 
-  # Public media request portal (Jellyfin auth -> internal Sonarr/Radarr)
+  # Public media request portal exposed on both WAN (`websecure`) and LAN (`lan`).
+  # Users sign in with their Jellyfin credentials, while Seerr submits requests to `http://sonarr:8989`
+  # and `http://radarr:7878` over the internal Docker network (keeping `*arr` admin UIs LAN-only).
+  # Note: host directory `${DATA_VOLUME_BASE_PATH}/media_services/seerr/config` must be owned by `1000:1000`.
   seerr:
     image: ghcr.io/seerr-team/seerr:latest
     init: true
@@ -304,7 +339,7 @@ services:
     expose:
       - 5055
     environment:
-      - TZ=Europe/Lisbon
+      - TZ=${TZ}
       - LOG_LEVEL=info
     volumes:
       - ${DATA_VOLUME_BASE_PATH}/media_services/seerr/config:/app/config
@@ -324,6 +359,7 @@ services:
       - traefik.http.routers.seerr.entrypoints=websecure,lan
       - traefik.http.services.seerr.loadbalancer.server.port=5055
 
+  # Automatically removes stalled, failed, or malware-flagged downloads across Transmission and *arr (LAN-only).
   cleanuparr:
     image: ghcr.io/cleanuparr/cleanuparr:latest
     container_name: cleanuparr
@@ -339,37 +375,56 @@ services:
       - PUID=1000
       - PGID=1000
       - UMASK=022
-      - TZ=Europe/Lisbon
+      - TZ=${TZ}
     labels:
       - traefik.enable=true
       - traefik.http.routers.cleanuparr.rule=Host(`${CLEANUPARR_HOSTNAME}`)
-    # Health check configuration
     healthcheck:
       test: [ "CMD", "curl", "-f", "http://localhost:11011/health" ]
-      interval: 60s        # Check every 30 seconds
-      timeout: 10s         # Allow up to 10 seconds for response
-      start_period: 60s    # Wait 30 seconds before first check
-      retries: 3           # Mark unhealthy after 3 consecutive failures
+      interval: 60s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
 
-  # updates your no ip DNS. Useful when you want to use a CNAME for your actual DNS server records... E.g. sub.domain.com -> CNAME -> my.dynamic.noip.com
+  # ============================================================================
+  # Edge Routing, Wildcard TLS, Split-Horizon DNS & Encrypted Backups
+  # ============================================================================
+
+  # Keeps the Dynamic DNS hostname updated with the home WAN IPv4 address (configured via
+  # `${DATA_VOLUME_BASE_PATH}/noip/config/config.json`). Public subdomains (`NEXTCLOUD_HOST`,
+  # `JELLYFIN_HOST`, `SEERR_HOST`) use Dynadot CNAME records pointing at that Dynamic DNS hostname.
   ddns-updater:
     image: qmcgaw/ddns-updater
     container_name: ddns-updater
     restart: unless-stopped
     logging: *default-logging
     environment:
-      - TZ=Europe/Lisbon
+      - TZ=${TZ}
     volumes:
-      - ${DATA_VOLUME_BASE_PATH}/noip/config:/updater/data # must supply a valid configuration file inside this folder, otherwise refer to the image on how to build one first.
+      - ${DATA_VOLUME_BASE_PATH}/noip/config:/updater/data
     dns:
       - 1.1.1.1
       - 8.8.8.8
       - 8.8.4.4
 
-  # https://github.com/traefik/traefik
-  # reverse proxy for our services.
-  # - websecure (:4443 on host) receives WAN 443 port-forwarded from router (opt-in via entrypoints=websecure,lan).
-  # - lan (:4444 on host, default entrypoint) receives LAN 443 redirected by lan-443 (unreachable from WAN).
+  # Edge reverse proxy & automatic Let's Encrypt certificate manager:
+  # 1. Fail-closed WAN vs. LAN Entrypoint Split (for IPv4 TCP HTTPS forwarded to `:4443`):
+  #    - `websecure` (host `:4443` -> `:443`, `asDefault=false`): receives external WAN TCP `:443`
+  #      port-forwarded by the router. Only services explicitly declaring `entrypoints=websecure,lan`
+  #      (`nextcloud`, `jellyfin`, `seerr`) are reachable there; all other hosts return 404.
+  #    - `lan` (host `:4444` -> `:8443`, `asDefault=true`): receives internal LAN TCP `:443` traffic
+  #      redirected by `lan-443`. Do not forward `:4444` on the router, and ensure your router/NAS
+  #      firewall blocks direct inbound WAN traffic to `:4444` (including over IPv6 if enabled).
+  # 2. Wildcard TLS (`*.${BASE_DOMAIN}`) via ACME DNS-01 (`dynadot`):
+  #    - Both entrypoints request a single wildcard certificate stored in `/letsencrypt/acme.json` and
+  #      auto-renewed ~30 days before its 90-day expiry. Individual routers omit `tls.*` labels and
+  #      inherit the wildcard cert automatically (giving LAN-only subdomains valid HTTPS without
+  #      needing public DNS records).
+  #    - `DYNADOT_PROPAGATION_TIMEOUT=900` (15m) accommodates Dynadot's slow authoritative zone reloads,
+  #      polled directly against `1.1.1.1:53` and `8.8.8.8:53`.
+  # 3. Host-network routing:
+  #    - `extra_hosts: host.docker.internal:192.168.1.200` (example NAS LAN IPv4) lets Traefik proxy
+  #      into `network_mode: host` containers such as `adguardhome` (`:8083`).
   traefik:
     image: traefik:v3.8
     container_name: traefik
@@ -393,19 +448,18 @@ services:
       - --certificatesresolvers.myresolver.acme.email=${ACME_EMAIL}
       - --certificatesresolvers.myresolver.acme.storage=/letsencrypt/acme.json
     environment:
-      - TZ=Europe/Lisbon
+      - TZ=${TZ}
       - DYNADOT_API_KEY=${DYNADOT_API_KEY}
       - DYNADOT_API_SECRET=${DYNADOT_API_SECRET}
       - DYNADOT_PROPAGATION_TIMEOUT=900
       - DYNADOT_POLLING_INTERVAL=15
     extra_hosts:
-      - host.docker.internal:192.168.1.200 # Required to route into "host" network mode containers (e.g. adguardhome)
+      - host.docker.internal:192.168.1.200
     ports:
       - 4443:443
       - 0.0.0.0:4444:8443
     volumes:
       - ${DATA_VOLUME_BASE_PATH}/traefik/letsencrypt:/letsencrypt
-      - ${DATA_VOLUME_BASE_PATH}/traefik/basic-auth:/basic-auth
       - /var/run/docker.sock:/var/run/docker.sock:ro
     labels:
       - traefik.enable=true
@@ -416,7 +470,7 @@ services:
       - 8.8.8.8
       - 8.8.4.4
 
-  # runs internet speed tests and keeps track of results
+  # Scheduled WAN throughput history & dashboard every 2 hours (LAN-only).
   speedtest:
     image: lscr.io/linuxserver/speedtest-tracker:latest
     container_name: speedtest
@@ -425,13 +479,13 @@ services:
     expose:
       - 80
     environment:
-      - TZ=Europe/Lisbon
+      - TZ=${TZ}
       - PUID=1000
       - PGID=1000
       - APP_KEY=${SPEEDTEST_APP_KEY}
       - APP_URL=https://${SPEEDTEST_HOST}
       - ASSET_URL=https://${SPEEDTEST_HOST}
-      - SPEEDTEST_SCHEDULE="0 */2 * * *"
+      - SPEEDTEST_SCHEDULE=0 */2 * * *
     volumes:
       - ${DATA_VOLUME_BASE_PATH}/speedtest/config:/config
     labels:
@@ -439,9 +493,14 @@ services:
       - traefik.http.routers.speedtest.rule=Host(`${SPEEDTEST_HOST}`)
       - traefik.http.services.speedtest.loadbalancer.server.port=80
 
-  # Local split-horizon DNS (and optional LAN DHCP server)
-  # First-run setup wizard: http://192.168.1.200:3000
-  # Set Admin Web UI to port 8083 (avoid port 80 used by DSM) and DNS server to port 53.
+  # Split-horizon LAN DNS (`:53`) & DHCPv4 server (`:67`/`:68`), plus Admin UI on `:8083` (proxied on LAN by Traefik).
+  # - Runs with `network_mode: host` + `NET_ADMIN` directly on DSM's host interface (e.g. `bond0` at
+  #   `192.168.1.200`), avoiding Synology `macvlan` quirks while seeing real LAN client IPs and DHCP broadcasts.
+  # - First-run setup wizard listens on `:3000`; set the Admin UI port to `:8083` (`ADGUARD_HOST`) during setup.
+  # - Replaces router DHCPv4 when the ISP router lacks NAT loopback and locks custom LAN DNS settings
+  #   while its own DHCP server is enabled.
+  # - Configure a wildcard DNS rewrite `*.<BASE_DOMAIN> -> 192.168.1.200` (IPv4 only, so LAN clients
+  #   always hit `lan-443`'s IPv4 NAT rule rather than DSM's IPv6 `:443` listener).
   adguardhome:
     image: adguard/adguardhome:latest
     container_name: adguardhome
@@ -451,7 +510,7 @@ services:
     restart: unless-stopped
     logging: *default-logging
     environment:
-      - TZ=Europe/Lisbon
+      - TZ=${TZ}
     volumes:
       - ${DATA_VOLUME_BASE_PATH}/adguardhome/work:/opt/adguardhome/work
       - ${DATA_VOLUME_BASE_PATH}/adguardhome/conf:/opt/adguardhome/conf
@@ -460,11 +519,17 @@ services:
       - traefik.http.routers.adguardhome.rule=Host(`${ADGUARD_HOST}`)
       - traefik.http.services.adguardhome.loadbalancer.server.port=8083
 
-  # Deduplicated, encrypted Restic backups + Web UI (LAN-only)
+  # Deduplicated, `zstd`-compressed, AES-encrypted Restic backups + Web UI (LAN-only).
+  # - Mounts `${DATA_VOLUME_BASE_PATH}` read-only at `/userdata`, `${LOCAL_BACKUP_REPO_PATH}` at `/repos`,
+  #   and this checkout read-only at `/orchestration` (exposing `.env`).
+  # - Backup schedules (e.g. 03:00 daily) and path exclusions (such as `/userdata/media_services/MEDIA`,
+  #   live `/userdata/postgres`, and caches) must be configured in Backrest (`config.json` / Web UI);
+  #   the mounts below only expose paths to the container.
+  # - `hostname: ${BACKREST_HOSTNAME}` sets the host tag Restic records on snapshots; keep it constant.
   backrest:
     image: ghcr.io/garethgeorge/backrest:latest
     container_name: backrest
-    hostname: wall-e
+    hostname: ${BACKREST_HOSTNAME}
     restart: unless-stopped
     logging: *default-logging
     expose:
@@ -474,7 +539,7 @@ services:
       - BACKREST_CONFIG=/config/config.json
       - XDG_CACHE_HOME=/cache
       - TMPDIR=/tmp
-      - TZ=Europe/Lisbon
+      - TZ=${TZ}
     volumes:
       - ${DATA_VOLUME_BASE_PATH}/backrest/data:/data
       - ${DATA_VOLUME_BASE_PATH}/backrest/config:/config
@@ -489,8 +554,14 @@ services:
       - traefik.http.routers.backrest.rule=Host(`${BACKREST_HOST}`)
       - traefik.http.services.backrest.loadbalancer.server.port=9898
 
-
-  # Redirect LAN HTTPS traffic to Traefik's LAN-only entrypoint (:4444).
+  # Kernel NAT redirector for LAN HTTPS (example subnet `192.168.1.0/24 -> 192.168.1.200:443` => `:4444` on `bond0`):
+  # - Synology DSM's built-in nginx already occupies host port `:443`, so Traefik cannot bind `443:443`.
+  # - `PREROUTING` runs in the kernel BEFORE local socket delivery, intercepting LAN IPv4 TCP `:443`
+  #   packets on `bond0` and redirecting them to Traefik's LAN-only `:4444` entrypoint (while WAN TCP `:443`
+  #   forwarded by the router to `:4443` stays isolated on `websecure`).
+  # - Uses `iptables-legacy` + host `/run/xtables.lock` (`create_host_path: false` — ensure the lock file
+  #   exists on DSM before first start), re-verifies the rule every 60s in case DSM network reloads flush
+  #   NAT chains, and removes the rule cleanly on stop.
   lan-443:
     image: alpine:3.22
     container_name: lan-443

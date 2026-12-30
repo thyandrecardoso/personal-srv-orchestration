@@ -1,3 +1,15 @@
+# Reference TRaSH-Guides sync configuration for Recyclarr (`recyclarr` service in `docker-compose-dsm.yml`).
+# Setup before running `sudo docker compose -f docker-compose-dsm.yml run --rm recyclarr sync`:
+# 1. Copy this file to `${DATA_VOLUME_BASE_PATH}/media_services/recyclarr/config/recyclarr.yml`.
+# 2. Create `${DATA_VOLUME_BASE_PATH}/media_services/recyclarr/config/secrets.yml` with:
+#      sonarr_url: http://sonarr:8989
+#      sonarr_api_key: <your-sonarr-api-key>
+#      radarr_url: http://radarr:7878
+#      radarr_api_key: <your-radarr-api-key>
+# 3. Ensure `quality_profiles[].name` (`Custom 1080p/4k` below) matches an existing profile in Sonarr/Radarr.
+# Warning: `replace_existing_custom_formats: true` and `delete_old_custom_formats: true` overwrite
+# conflicting custom formats and delete custom formats in Sonarr/Radarr not managed by this config.
+
 sonarr:
   home-sonarr:
     base_url: !secret sonarr_url

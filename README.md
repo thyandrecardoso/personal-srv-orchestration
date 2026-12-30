@@ -1,15 +1,74 @@
-### Synology DSM (`x86_64`)
+# Home Server Orchestration (Synology DSM)
+
+Docker Compose stack (`docker-compose-dsm.yml`) running personal cloud storage, media streaming & automated media management, split-horizon DNS, wildcard TLS routing, and encrypted deduplicated backups on a **Synology DS920+** (`x86_64`).
+
+Examples below assume a NAS on `bond0` with static IPv4 `192.168.1.200` on `192.168.1.0/24`; adjust `extra_hosts` and `lan-443` in [`docker-compose-dsm.yml`](docker-compose-dsm.yml) if your LAN subnet or interface differs. Detailed service-level notes live inline in `docker-compose-dsm.yml`.
+
+---
+
+## Stack Overview
+
+| Area | Services | Reachability |
+| :--- | :--- | :--- |
+| **Personal Cloud** | `nextcloud` + `nextcloud-cron` + `nginx-nextcloud-fpm-front` (`./nginx-nextcloud-fpm-front-x86`), `postgres` (18), `redis` (8) | **Public + LAN** (`nextcloud` HTTP front only; `postgres` & `redis` are internal) |
+| **Streaming & Requests** | `jellyfin` (Intel Quick Sync hardware transcoding), `seerr` (Jellyfin sign-in -> internal `*arr` APIs) | **Public + LAN** |
+| **Media Admin UIs** | `sonarr`, `radarr`, `bazarr`, `prowlarr`, `cleanuparr`, `transmission` (Web UI) | **LAN-only** (`transmission` also publishes `:51413` TCP/UDP for BitTorrent peers) |
+| **Internal Media Helpers** | `flaresolverr` (internal HTTP API for Prowlarr), `recyclarr` (one-shot TRaSH-Guides sync CLI) | **Internal / CLI only** |
+| **Edge, DNS & Ops** | `traefik` (v3.8), `adguardhome` (DNS `:53` + DHCPv4 `:67`), `lan-443` (`iptables-legacy` NAT), `ddns-updater`, `speedtest` | **LAN-only** Web UIs (`ddns-updater` & `lan-443` have no UI) |
+| **Backups** | `postgres-backup` (daily `pg_dumpall`) + `backrest` (encrypted, `zstd`-compressed Restic snapshots) | **LAN-only** (`backrest` Web UI) |
+
+---
+
+## How DNS, Routing & Wildcard TLS Work
+
+Every client uses the **same `https://<sub>.<BASE_DOMAIN>` URLs** on home Wi-Fi/Ethernet and over the internet — even when the ISP router lacks NAT loopback — while keeping admin services off the public entrypoint:
+
+```text
+Internet client ──► Public CNAME ──► Dynamic DNS (WAN IPv4:443)
+  ──► Router Port Forward (WAN TCP 443 -> 192.168.1.200:4443)
+  ──► Traefik `websecure` entrypoint (ONLY `nextcloud`, `jellyfin`, `seerr`; all else 404)
+
+Home LAN client ──► AdGuard Home DNS (`*.<BASE_DOMAIN>` -> 192.168.1.200)
+  ──► 192.168.1.200:443 ──► `lan-443` PREROUTING REDIRECT (:443 -> :4444)
+  ──► Traefik `lan` entrypoint (serves BOTH public and LAN-only services over LAN)
+```
+
+- **Split-horizon DNS & DHCPv4 (`adguardhome`):** Without router NAT loopback, LAN clients resolving the public WAN IP cannot reach forwarded ports. When an ISP router also locks custom LAN DNS settings while its own DHCP server is active, `adguardhome` (`network_mode: host` on `bond0`) takes over LAN DHCPv4 and DNS, rewriting `*.<BASE_DOMAIN>` to `192.168.1.200` (IPv4 only). LAN-only subdomains never need public DNS records.
+- **Port-level WAN vs. LAN split (`lan-443` + `traefik`):** Synology DSM's built-in nginx already binds host port `:443`, preventing Traefik from binding `443:443`. `lan-443` installs an `iptables-legacy` `PREROUTING` rule on `bond0` redirecting `192.168.1.0/24 -> 192.168.1.200:443` (TCP) to `:4444` *before* DSM's socket sees the packet. Forwarding WAN TCP `:443` only to `:4443` (`websecure`) isolates WAN traffic even if Docker's bridge proxy rewrites source IPs — provided the router and NAS firewall block direct WAN access to `:4444` (including over IPv6).
+- **Wildcard TLS (`traefik` + Dynadot DNS-01):** Traefik requests a single **Let's Encrypt wildcard certificate (`*.<BASE_DOMAIN>`)** via **ACME DNS-01** (`dynadot`), stores it in `${DATA_VOLUME_BASE_PATH}/traefik/letsencrypt/acme.json`, and renews it automatically ~30 days before expiry. Attaching TLS to both `websecure` and `lan` gives every router valid HTTPS automatically, including LAN-only services.
+- **Hardware transcoding (`jellyfin`):** Passes the DS920+ Celeron J4125 render node (`/dev/dri/renderD128`) into `jellyfin` (`user: 0:0`, without `privileged: true`) for **Intel Quick Sync (QSV / VA-API)** hardware decoding, HDR tone-mapping, and encoding.
+- **Consistent backups (`postgres-backup` + `backrest`):** `postgres-backup` runs `pg_dumpall` daily at `02:30` into `${DATA_VOLUME_BASE_PATH}/postgres_backups`. Backrest's backup schedule (e.g. `03:00`) and path exclusions (excluding media libraries, live `/userdata/postgres`, and caches) are configured in the Backrest UI (`config.json`).
+
+---
+
+## External Prerequisites & First-Time Setup
+
+1. **Synology DSM (`192.168.1.200` static IPv4 on `bond0`):**
+   - **Container Manager** installed; DSM `DHCP Server` and `DNS Server` packages stopped so `:53` and `:67` are free.
+   - **User Home Service** enabled (`Control Panel -> User & Group -> Advanced`) on a non-media storage volume with ample free space so `~/personal-srv-orchestration` lives off DSM's small OS partition and survives DSM updates. Run `git config core.fileMode false` once inside the NAS checkout so DSM's inherited `homes` ACLs (`0755`) do not produce Git mode diffs.
+   - **Environment & host paths:** Copy `.env.example` to `.env` and fill in all values. Pre-create all bind-mounted directories under `DATA_VOLUME_BASE_PATH` and `LOCAL_BACKUP_REPO_PATH` (`dockerd` on DSM does not auto-create missing bind sources; set `1000:1000` ownership on `media_services/seerr/config`), and ensure `/run/xtables.lock` exists as a regular file (`sudo touch /run/xtables.lock` if missing).
+2. **ISP Router & Firewall (`192.168.1.1`):**
+   - Port-forward WAN **TCP `443`** -> `192.168.1.200:4443` (and optionally `51413` TCP/UDP -> `192.168.1.200:51413` for Transmission). Never forward `:4444`, and ensure inbound WAN IPv4/IPv6 traffic to `:4444` is blocked.
+   - On first start, open AdGuard Home's setup wizard at `http://192.168.1.200:3000`, set its Admin UI port to `:8083`, add the wildcard DNS rewrite (`*.<BASE_DOMAIN> -> 192.168.1.200`), and switch DHCPv4 over cleanly (disable router DHCPv4 as you enable AdGuard DHCPv4 so two DHCP servers are not active at once).
+3. **Dynadot & Dynamic DNS:**
+   - Place a valid `ddns-updater` config at `${DATA_VOLUME_BASE_PATH}/noip/config/config.json`.
+   - Create public `CNAME` records in Dynadot for `NEXTCLOUD_HOST`, `JELLYFIN_HOST`, and `SEERR_HOST` pointing to your Dynamic DNS hostname, and set Dynadot API Production & Secret keys in `.env`.
+
+---
+
+## Day-to-Day Usage
 
 ```sh
-git clone https://github.com/belerophon/personal-srv-orchestration.git ~/personal-srv-orchestration
 cd ~/personal-srv-orchestration
-cp .env.example .env
-# Edit .env and pre-create bind-mounted host directories under DATA_VOLUME_BASE_PATH
-sudo docker compose -f docker-compose-dsm.yml up -d
+git pull
+sudo docker compose -f docker-compose-dsm.yml pull
+sudo docker compose -f docker-compose-dsm.yml up -d --build
 ```
 
-### ARM64 (Legacy)
-
-```sh
-sudo docker compose -f docker-compose-arm64v8.yml up -d
-```
+- **Sync TRaSH-Guides profiles to Sonarr/Radarr:** Copy [`recyclarr_config.yml`](recyclarr_config.yml) to `${DATA_VOLUME_BASE_PATH}/media_services/recyclarr/config/recyclarr.yml`, create `secrets.yml` (`sonarr_url`, `sonarr_api_key`, `radarr_url`, `radarr_api_key`), match `Custom 1080p/4k` to your Sonarr/Radarr profile names (note: syncing replaces conflicting custom formats and deletes unmanaged ones), then run:
+  ```sh
+  sudo docker compose -f docker-compose-dsm.yml run --rm recyclarr sync
+  ```
+- **Rotate PostgreSQL passwords** (`POSTGRES_PASSWORD` in `.env` only initializes an empty cluster):
+  - **Superuser / backup role (`POSTGRES_USER`):** Update `.env`, run `sudo docker exec -it postgres psql -U postgres -c "\password <role>"`, and recreate `postgres-backup` (`sudo docker compose -f docker-compose-dsm.yml up -d postgres-backup`).
+  - **Nextcloud DB role (`dbuser` in Nextcloud's `config/config.php`):** Rotate with `\password <dbuser>` in `psql` and update `dbpassword` in `${DATA_VOLUME_BASE_PATH}/nextcloud/config/config.php`.
