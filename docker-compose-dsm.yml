@@ -138,8 +138,9 @@ services:
 
   # ============================================================================
   # Media Automation, Public Requests & Streaming
-  # - `transmission`, `sonarr`, `radarr`, and `bazarr` mount the same parent `/MEDIA` directory so
-  #   completed downloads import via instant atomic hardlinks/moves rather than slow cross-mount copies.
+  # - `transmission`, `sonarr`, `radarr`, `bazarr`, and `cleanuparr` mount the same parent `/MEDIA`
+  #   directory so completed downloads import via instant atomic hardlinks/moves and Cleanuparr can
+  #   verify hardlinks and clean download files directly without path translation.
   # - Explicit public `dns:` entries avoid circular startup dependencies on local `adguardhome`.
   # ============================================================================
 
@@ -365,7 +366,10 @@ services:
       - traefik.http.routers.seerr.entrypoints=websecure,lan
       - traefik.http.services.seerr.loadbalancer.server.port=5055
 
-  # Automatically removes stalled, failed, or malware-flagged downloads across Transmission and *arr (LAN-only).
+  # Automatically cleans stalled/failed/malware queue items, finished seeding torrents, unlinked
+  # hardlinks, and orphaned download files across Transmission and *arr (LAN-only).
+  # Mounts `/MEDIA` at the same path and `PUID=0`/`PGID=0` as `transmission`/`sonarr`/`radarr` so
+  # Cleanuparr can inspect hardlinks and move/delete download files without path mapping.
   cleanuparr:
     image: ghcr.io/cleanuparr/cleanuparr:latest
     container_name: cleanuparr
@@ -375,11 +379,12 @@ services:
       - 11011
     volumes:
       - ${DATA_VOLUME_BASE_PATH}/media_services/cleanuparr/config:/config
+      - ${DATA_VOLUME_BASE_PATH}/media_services/MEDIA:/MEDIA
     environment:
       - PORT=11011
       - BASE_PATH=
-      - PUID=1000
-      - PGID=1000
+      - PUID=0
+      - PGID=0
       - UMASK=022
       - TZ=${TZ}
     labels:
