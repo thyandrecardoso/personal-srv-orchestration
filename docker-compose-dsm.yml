@@ -21,7 +21,7 @@ services:
       - POSTGRES_USER=${POSTGRES_USER}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
 
-  # Daily uncompressed SQL dumps of Nextcloud's Postgres 18 DB for Restic block deduplication
+  # Daily full-cluster SQL dumps (all DBs, schemas, and roles) of Postgres 18
   postgres-backup:
     image: prodrigestivill/postgres-backup-local:18-alpine
     container_name: postgres-backup
@@ -33,11 +33,11 @@ services:
       - ${DATA_VOLUME_BASE_PATH}/postgres_backups:/backups
     environment:
       - POSTGRES_HOST=postgres
-      - POSTGRES_DB=nextcloud
+      - POSTGRES_CLUSTER=TRUE
+      - POSTGRES_DB=postgres
       - POSTGRES_USER=${POSTGRES_USER}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
-      - POSTGRES_EXTRA_OPTS=-Z0
-      - BACKUP_SUFFIX=.sql
+      - POSTGRES_EXTRA_OPTS=
       - SCHEDULE=0 30 2 * * *
       - TZ=Europe/Lisbon
       - BACKUP_ON_START=TRUE
