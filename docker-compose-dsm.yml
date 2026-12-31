@@ -397,6 +397,34 @@ services:
       start_period: 60s
       retries: 3
 
+  # Automatically prunes watched or aged library files via Jellyfin, Seerr, Sonarr, and Radarr (LAN-only).
+  # Unmonitors items and deletes media files through Sonarr/Radarr APIs (leaving catalog entries intact)
+  # and clears Seerr requests; Cleanuparr then reclaims the unlinked Transmission downloads once seeded.
+  # Note: host directory `${DATA_VOLUME_BASE_PATH}/media_services/maintainerr/data` must be owned by `1000:1000`
+  # (`chmod 700`), and Maintainerr has no built-in login — keep it on the `lan` entrypoint only.
+  maintainerr:
+    image: ghcr.io/maintainerr/maintainerr:latest
+    init: true
+    container_name: maintainerr
+    user: 1000:1000
+    restart: unless-stopped
+    logging: *default-logging
+    expose:
+      - 6246
+    environment:
+      - TZ=${TZ}
+      - TELEMETRY=off
+    volumes:
+      - ${DATA_VOLUME_BASE_PATH}/media_services/maintainerr/data:/opt/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.maintainerr.rule=Host(`${MAINTAINERR_HOST}`)
+      - traefik.http.services.maintainerr.loadbalancer.server.port=6246
+
   # ============================================================================
   # Edge Routing, Wildcard TLS, Split-Horizon DNS & Encrypted Backups
   # ============================================================================
