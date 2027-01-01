@@ -17,12 +17,26 @@ services:
   # ============================================================================
 
   # Primary relational database (used by Nextcloud).
-  # IMPORTANT: `POSTGRES_USER` and `POSTGRES_PASSWORD` are read ONLY when `initdb` initializes an
-  # empty `/var/lib/postgresql` directory (and on every dump by `postgres-backup`). Changing `.env`
-  # later does NOT update existing PostgreSQL roles; rotate a role via `\password <role>` in `psql`.
+  # - Memory flags (`shared_buffers=512MB`, `work_mem=16MB`, `maintenance_work_mem=128MB`,
+  #   `effective_cache_size=4GB`) pin the Nextcloud DB in shared RAM on a 19 GiB host, paired with
+  #   `shm_size: 256m` so parallel queries never hit Docker's 64 MiB `/dev/shm` ceiling.
+  # - IMPORTANT: `POSTGRES_USER` and `POSTGRES_PASSWORD` are read ONLY when `initdb` initializes an
+  #   empty `/var/lib/postgresql` directory (and on every dump by `postgres-backup`). Changing `.env`
+  #   later does NOT update existing PostgreSQL roles; rotate a role via `\password <role>` in `psql`.
   postgres:
     image: postgres:18-trixie
     container_name: postgres
+    shm_size: 256m
+    command:
+      - postgres
+      - -c
+      - shared_buffers=512MB
+      - -c
+      - effective_cache_size=4GB
+      - -c
+      - work_mem=16MB
+      - -c
+      - maintenance_work_mem=128MB
     restart: unless-stopped
     logging: *default-logging
     volumes:
@@ -66,7 +80,8 @@ services:
     restart: unless-stopped
     logging: *default-logging
 
-  # Background cron runner (`cron.php` every 5 minutes) sharing Nextcloud's `/var/www/html` volume.
+  # Background cron runner (`cron.php` every 5 minutes) sharing Nextcloud's `/var/www/html` volume
+  # and PHP/APCu INI tuning (`zz-nextcloud-tuning.ini`).
   nextcloud-cron:
     image: nextcloud:35-fpm-alpine
     container_name: nextcloud-cron
@@ -74,6 +89,7 @@ services:
     logging: *default-logging
     volumes:
       - ${DATA_VOLUME_BASE_PATH}/nextcloud:/var/www/html
+      - ./nextcloud-fpm-tuning/zz-nextcloud-tuning.ini:/usr/local/etc/php/conf.d/zz-nextcloud-tuning.ini:ro
       - /etc/localtime:/etc/localtime:ro
     entrypoint: /cron.sh
     environment:
@@ -83,6 +99,7 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - REDIS_HOST=redis
       - REDIS_HOST_PASSWORD=${REDIS_PASSWORD}
+      - PHP_OPCACHE_MEMORY_CONSUMPTION=256
       - OVERWRITEPROTOCOL=https
       - OVERWRITECLIURL=https://${NEXTCLOUD_HOST}
       - TRUSTED_PROXIES=127.0.0.1 ::1 172.16.0.0/12
@@ -91,10 +108,13 @@ services:
       - redis
 
   # Self-hosted file sync & collaboration (PHP-FPM backend; no built-in HTTP server).
-  # Note: `POSTGRES_*` env vars only seed initial setup; runtime DB user and password live in
-  # `config/config.php` (`dbuser` / `dbpassword`), so rotating Nextcloud's DB role requires updating
-  # `config/config.php` as well (whereas `REDIS_HOST_PASSWORD` is read dynamically on every start).
-  # Maintenance helper: `sudo docker exec --user www-data nextcloud php occ db:add-missing-indices`
+  # - Mounts `./nextcloud-fpm-tuning/` read-only to raise OPcache (`256M`, `65407` files, `64M` JIT),
+  #   APCu (`128M`), and PHP-FPM concurrency (`pm.max_children=16`, `3-8` warm spare workers) over
+  #   upstream's small 5-worker / 10k-file defaults.
+  # - Note: `POSTGRES_*` env vars only seed initial setup; runtime DB user and password live in
+  #   `config/config.php` (`dbuser` / `dbpassword`), so rotating Nextcloud's DB role requires updating
+  #   `config/config.php` as well (whereas `REDIS_HOST_PASSWORD` is read dynamically on every start).
+  # - Maintenance helper: `sudo docker exec --user www-data nextcloud php occ db:add-missing-indices`
   nextcloud:
     image: nextcloud:35-fpm-alpine
     container_name: nextcloud
@@ -102,6 +122,8 @@ services:
     logging: *default-logging
     volumes:
       - ${DATA_VOLUME_BASE_PATH}/nextcloud:/var/www/html
+      - ./nextcloud-fpm-tuning/zz-nextcloud-tuning.ini:/usr/local/etc/php/conf.d/zz-nextcloud-tuning.ini:ro
+      - ./nextcloud-fpm-tuning/zz-www-tuning.conf:/usr/local/etc/php-fpm.d/zz-www-tuning.conf:ro
       - /etc/localtime:/etc/localtime:ro
     environment:
       - POSTGRES_HOST=postgres
@@ -110,6 +132,7 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - REDIS_HOST=redis
       - REDIS_HOST_PASSWORD=${REDIS_PASSWORD}
+      - PHP_OPCACHE_MEMORY_CONSUMPTION=256
       - OVERWRITEPROTOCOL=https
       - OVERWRITECLIURL=https://${NEXTCLOUD_HOST}
       - TRUSTED_PROXIES=127.0.0.1 ::1 172.16.0.0/12
@@ -541,9 +564,11 @@ services:
       - 8.8.4.4
 
   # Scheduled WAN throughput history & dashboard every 2 hours (LAN-only).
+  # `init: true` ensures short-lived PHP scheduler child processes are reaped immediately.
   speedtest:
     image: lscr.io/linuxserver/speedtest-tracker:latest
     container_name: speedtest
+    init: true
     restart: unless-stopped
     logging: *default-logging
     expose:
