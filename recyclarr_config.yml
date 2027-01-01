@@ -9,8 +9,9 @@
 #      sonarr_api_key: <your-sonarr-api-key>
 #      radarr_url: http://radarr:7878
 #      radarr_api_key: <your-radarr-api-key>
-# 3. Ensure `assign_scores_to[].name` (`Custom 1080p/4k` below) matches an existing profile in Sonarr/Radarr,
-#    and uncheck `Remux-2160p` / `Remux-1080p` in that profile's allowed qualities if you want to skip Blu-ray Remuxes.
+# 3. `quality_profiles` below manages Sonarr's `WEB-2160p` and Radarr's `UHD Bluray + WEB` profiles
+#    declaratively (creating or updating them in place, resetting stale scores, keeping Remuxes disabled
+#    at the top of the ladder so existing Remux files are not re-downloaded, and enabling 1080p fallbacks).
 # 4. Trigger an immediate sync from the Recyclarr Web UI (`https://<RECYCLARR_HOST>`) or via CLI:
 #      sudo docker exec recyclarr recyclarr sync
 #
@@ -26,6 +27,40 @@ sonarr:
       type: series
 
     delete_old_custom_formats: true
+
+    quality_profiles:
+      - name: WEB-2160p
+        reset_unmatched_scores:
+          enabled: true
+        upgrade:
+          allowed: true
+          until_quality: WEB 2160p
+          until_score: 10000
+        min_format_score: 0
+        min_upgrade_format_score: 1
+        quality_sort: top
+        qualities:
+          - name: Bluray-2160p Remux
+            enabled: false
+          - name: WEB 2160p
+            qualities:
+              - WEBDL-2160p
+              - WEBRip-2160p
+          - name: Bluray-2160p
+          - name: Bluray-1080p Remux
+            enabled: false
+          - name: WEB 1080p
+            qualities:
+              - WEBDL-1080p
+              - WEBRip-1080p
+          - name: Bluray-1080p
+          - name: HDTV-1080p
+          - name: WEB 720p
+            qualities:
+              - WEBDL-720p
+              - WEBRip-720p
+          - name: Bluray-720p
+          - name: HDTV-720p
 
     custom_formats:
       - trash_ids:
@@ -77,7 +112,7 @@ sonarr:
           - 43b3cf48cb385cd3eac608ee6bca7f09 # UHD Streaming Boost
 
         assign_scores_to:
-          - name: Custom 1080p/4k
+          - name: WEB-2160p
 
 
 radarr:
@@ -89,6 +124,34 @@ radarr:
       type: movie
 
     delete_old_custom_formats: true
+
+    quality_profiles:
+      - name: UHD Bluray + WEB
+        reset_unmatched_scores:
+          enabled: true
+        language: Any # Paired with `Language: Not Original` (-10000) so all films grab original audio
+        upgrade:
+          allowed: true
+          until_quality: Bluray-2160p
+          until_score: 10000
+        min_format_score: 0
+        min_upgrade_format_score: 1
+        quality_sort: top
+        qualities:
+          - name: Remux-2160p
+            enabled: false
+          - name: Bluray-2160p
+          - name: WEB 2160p
+            qualities:
+              - WEBDL-2160p
+              - WEBRip-2160p
+          - name: Remux-1080p
+            enabled: false
+          - name: Bluray-1080p
+          - name: WEB 1080p
+            qualities:
+              - WEBDL-1080p
+              - WEBRip-1080p
 
     custom_formats:
       - trash_ids:
@@ -136,4 +199,4 @@ radarr:
           - cc5e51a9e85a6296ceefe097a77f12f4 # BCORE
 
         assign_scores_to:
-          - name: Custom 1080p/4k
+          - name: UHD Bluray + WEB
