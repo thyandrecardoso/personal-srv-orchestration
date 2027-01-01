@@ -304,21 +304,28 @@ services:
   # Media streaming server exposed on both WAN (`websecure`) and LAN (`lan`).
   # Hardware acceleration on Synology DS920+ (Intel Celeron J4125 / UHD Graphics 600):
   # - Passes `/dev/dri/renderD128` into the container for Intel Quick Sync (QSV / VA-API) hardware
-  #   video decoding, HDR-to-SDR tone-mapping, and H.264/HEVC encoding.
-  # - Runs as `user: 0:0` so Jellyfin can open DSM's `/dev/dri/renderD128` node without `privileged: true`.
-  # - Mounts `/media` read-only (`:ro`) so Jellyfin cannot modify or delete library files.
+  #   video decoding, OpenCL/VPP HDR tone-mapping, and H.264/HEVC encoding.
+  # - Runs as `user: 0:0` with `no-new-privileges:true` so Jellyfin can open DSM's `/dev/dri/renderD128`
+  #   node without `privileged: true`.
+  # - Mounts a 4 GiB RAM `tmpfs` at `/config/transcodes` (Jellyfin's default transcode directory) so
+  #   HLS transcode/remux segments stay in RAM off Btrfs/SSD storage, and mounts `/media` read-only (`:ro`).
   jellyfin:
-    image: jellyfin/jellyfin
+    image: jellyfin/jellyfin:latest
+    init: true
     container_name: jellyfin
     restart: unless-stopped
     logging: *default-logging
     user: 0:0
+    security_opt:
+      - no-new-privileges:true
     expose:
       - 8096
     volumes:
       - ${DATA_VOLUME_BASE_PATH}/media_services/jellyfin/config:/config
       - ${DATA_VOLUME_BASE_PATH}/media_services/jellyfin/cache:/cache
       - ${DATA_VOLUME_BASE_PATH}/media_services/MEDIA:/media:ro
+    tmpfs:
+      - /config/transcodes:size=4g
     devices:
       - /dev/dri/renderD128:/dev/dri/renderD128
     labels:
