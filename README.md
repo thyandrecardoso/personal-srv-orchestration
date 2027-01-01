@@ -14,7 +14,7 @@ Examples below assume a NAS on `bond0` with static IPv4 `192.168.1.200` on `192.
 | **Streaming & Requests** | `jellyfin` (Intel Quick Sync hardware transcoding), `seerr` (Jellyfin sign-in -> internal `*arr` APIs) | **Public + LAN** |
 | **Media Admin UIs** | `sonarr`, `radarr`, `bazarr`, `prowlarr`, `recyclarr`, `cleanuparr`, `maintainerr`, `transmission` (Web UI) | **LAN-only** (`transmission` also publishes `:51413` TCP/UDP for BitTorrent peers) |
 | **Internal Media Helpers** | `flaresolverr` (internal HTTP API for Prowlarr) | **Internal only** |
-| **Edge, DNS & Ops** | `traefik` (v3.8), `adguardhome` (DNS `:53` + DHCPv4 `:67`), `lan-443` (`iptables-legacy` NAT), `ddns-updater`, `speedtest` | **LAN-only** Web UIs (`ddns-updater` & `lan-443` have no UI) |
+| **Edge, DNS & Ops** | `traefik` (v3.8), `adguardhome` (DNS `:53` + DHCPv4 `:67`), `lan-443` (`iptables-legacy` NAT), `vm-swappiness` (host kernel swap tuning), `ddns-updater`, `speedtest` | **LAN-only** Web UIs (`ddns-updater`, `lan-443` & `vm-swappiness` have no UI) |
 | **Backups** | `postgres-backup` (daily `pg_dumpall`) + `backrest` (encrypted, `zstd`-compressed Restic snapshots) | **LAN-only** (`backrest` Web UI) |
 
 ---
@@ -38,6 +38,7 @@ Home LAN client ──► AdGuard Home DNS (`*.<BASE_DOMAIN>` -> 192.168.1.200)
 - **Wildcard TLS (`traefik` + Dynadot DNS-01):** Traefik requests a single **Let's Encrypt wildcard certificate (`*.<BASE_DOMAIN>`)** via **ACME DNS-01** (`dynadot`), stores it in `${DATA_VOLUME_BASE_PATH}/traefik/letsencrypt/acme.json`, and renews it automatically ~30 days before expiry. Attaching TLS to both `websecure` and `lan` gives every router valid HTTPS automatically, including LAN-only services.
 - **Hardware transcoding (`jellyfin`):** Passes the DS920+ Celeron J4125 render node (`/dev/dri/renderD128`) into `jellyfin` (`user: 0:0`, `no-new-privileges:true`, without `privileged: true`) for **Intel Quick Sync (QSV / VA-API)** hardware decoding, OpenCL/VPP HDR tone-mapping, and H.264/HEVC encoding, with HLS transcode segments buffered in a 4 GiB RAM `tmpfs` (`/config/transcodes`).
 - **Consistent backups (`postgres-backup` + `backrest`):** `postgres-backup` runs `pg_dumpall` daily at `02:30` into `${DATA_VOLUME_BASE_PATH}/postgres_backups`. Backrest's backup schedule (e.g. `03:00`) and path exclusions (excluding media libraries, live `/userdata/postgres`, and caches) are configured in the Backrest UI (`config.json`).
+- **Host swap tuning (`vm-swappiness`):** Synology DSM defaults to `vm.swappiness=60` while placing `/dev/md1` swap on RAID-1 across spinning HDDs (uncached by M.2 NVMe SSD caches), causing large file caches (backups, torrents, media streams) to swap out idle container heaps even with ample free RAM, and DSM OS updates overwrite `/etc/sysctl.conf`. `vm-swappiness` bind-mounts `/proc/sys/vm/swappiness` (`network_mode: none`, `cap_drop: [ALL]`, `no-new-privileges:true`) to enforce `vm.swappiness=10` on boot and across DSM updates — keeping swap active as an OOM safety net (unlike `0` on Linux 4.4) — and restores `60` on stop.
 
 ---
 

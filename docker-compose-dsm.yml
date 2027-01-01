@@ -694,3 +694,67 @@ services:
           sleep 60 &
           wait
         done
+
+  # Host kernel `vm.swappiness` tuner (`60` -> `10`):
+  # - Why: Synology DSM defaults to `vm.swappiness=60` while placing `/dev/md1` swap on RAID-1 across
+  #   spinning HDDs (~170 ms write latency, uncached by M.2 NVMe SSD caches). Large sequential file I/O
+  #   (`backrest` scans, `transmission` seeding, `jellyfin` streams) fills unused RAM with disposable
+  #   File Page Cache and pushes idle anonymous app memory (`nextcloud` PHP-FPM, `postgres`, `seerr`)
+  #   onto slow HDD swap even when >15 GiB of RAM is free — causing disk page-in stalls on cold requests.
+  # - Why `10` (and NOT `0`): Keeps `/dev/md1` swap enabled as a full OOM safety net while strongly
+  #   preferring File Page Cache eviction (`10:190` ratio). On DSM's Linux 4.4 kernel, `0` disables
+  #   normal anonymous swap reclaim until emergency watermarks and risks abrupt OOM-killer terminations.
+  # - Why in Docker Compose: DSM updates overwrite `/etc/sysctl.conf`. Bind-mounting only the single
+  #   `/proc/sys/vm/swappiness` file outside `/proc` (`create_host_path: false`, `network_mode: none`,
+  #   `cap_drop: [ALL]`) keeps this tuning declarative in Git, applies it on every boot via
+  #   `restart: unless-stopped`, re-checks every 5 minutes, and restores DSM's stock `60` on stop.
+  # - Note: Does not run `swapoff -a && swapon -a` automatically (avoiding surprise disk read bursts);
+  #   run that once via SSH if swap is already populated before first deploying this service.
+  vm-swappiness:
+    image: alpine:3.22
+    container_name: vm-swappiness
+    user: 0:0
+    network_mode: none
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    logging: *default-logging
+    stop_grace_period: 10s
+
+    volumes:
+      - type: bind
+        source: /proc/sys/vm/swappiness
+        target: /host/vm_swappiness
+        bind:
+          create_host_path: false
+
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        target="10"
+        stock="60"
+        knob="/host/vm_swappiness"
+        
+        cleanup() {
+          if [ -w "$$knob" ]; then
+            printf '%s\n' "$$stock" > "$$knob" || true
+            echo "vm-swappiness: restored vm.swappiness=$$stock"
+          fi
+        }
+        
+        trap 'exit 0' TERM INT
+        trap cleanup EXIT
+        
+        while :; do
+          current="$$(cat "$$knob")"
+          if [ "$$current" != "$$target" ]; then
+            printf '%s\n' "$$target" > "$$knob"
+            echo "vm-swappiness: set vm.swappiness=$$target (was $$current)"
+          fi
+        
+          sleep 300 &
+          wait
+        done
