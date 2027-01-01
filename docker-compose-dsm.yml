@@ -286,20 +286,37 @@ services:
       - 8.8.8.8
       - 8.8.4.4
 
-  # One-shot CLI tool (no `restart:` policy) that syncs TRaSH-Guides quality profiles & custom formats
-  # into Sonarr and Radarr. Copy `recyclarr_config.yml` to
-  # `${DATA_VOLUME_BASE_PATH}/media_services/recyclarr/config/recyclarr.yml`, populate `secrets.yml`
-  # and match profile names (see header in `recyclarr_config.yml`), then run:
-  # `sudo docker compose -f docker-compose-dsm.yml run --rm recyclarr sync`
+  # Persistent TRaSH-Guides sync server & Web UI (Recyclarr v9), exposed on LAN only (inherits `lan`).
+  # Automatically syncs quality definitions & custom formats into Sonarr and Radarr daily at midnight (`TZ`),
+  # serves its Web UI on `:7982` (`RECYCLARR_AUTH_DISABLED=true` behind Traefik's LAN-only entrypoint),
+  # and accepts on-demand CLI runs via `sudo docker exec recyclarr recyclarr sync`.
+  # Note: host directory `${DATA_VOLUME_BASE_PATH}/media_services/recyclarr/config` must be owned by `1000:1000`,
+  # containing `recyclarr.yml` (copied from `recyclarr_config.yml`) and `secrets.yml`.
   recyclarr:
-    image: ghcr.io/recyclarr/recyclarr:7
+    image: ghcr.io/recyclarr/recyclarr:9
     container_name: recyclarr
-    init: true
+    restart: unless-stopped
     logging: *default-logging
+    user: 1000:1000
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    expose:
+      - 7982
     volumes:
       - ${DATA_VOLUME_BASE_PATH}/media_services/recyclarr/config:/config
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.recyclarr.rule=Host(`${RECYCLARR_HOST}`)
+      - traefik.http.services.recyclarr.loadbalancer.server.port=7982
     environment:
       - TZ=${TZ}
+      - RECYCLARR_AUTH_DISABLED=true
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
+      - 8.8.4.4
 
   # Media streaming server exposed on both WAN (`websecure`) and LAN (`lan`).
   # Hardware acceleration on Synology DS920+ (Intel Celeron J4125 / UHD Graphics 600):

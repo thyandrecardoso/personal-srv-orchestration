@@ -12,8 +12,8 @@ Examples below assume a NAS on `bond0` with static IPv4 `192.168.1.200` on `192.
 | :--- | :--- | :--- |
 | **Personal Cloud** | `nextcloud` + `nextcloud-cron` + `nginx-nextcloud-fpm-front` (`./nginx-nextcloud-fpm-front-x86`), `postgres` (18), `redis` (8) | **Public + LAN** (`nextcloud` HTTP front only; `postgres` & `redis` are internal) |
 | **Streaming & Requests** | `jellyfin` (Intel Quick Sync hardware transcoding), `seerr` (Jellyfin sign-in -> internal `*arr` APIs) | **Public + LAN** |
-| **Media Admin UIs** | `sonarr`, `radarr`, `bazarr`, `prowlarr`, `cleanuparr`, `maintainerr`, `transmission` (Web UI) | **LAN-only** (`transmission` also publishes `:51413` TCP/UDP for BitTorrent peers) |
-| **Internal Media Helpers** | `flaresolverr` (internal HTTP API for Prowlarr), `recyclarr` (one-shot TRaSH-Guides sync CLI) | **Internal / CLI only** |
+| **Media Admin UIs** | `sonarr`, `radarr`, `bazarr`, `prowlarr`, `recyclarr`, `cleanuparr`, `maintainerr`, `transmission` (Web UI) | **LAN-only** (`transmission` also publishes `:51413` TCP/UDP for BitTorrent peers) |
+| **Internal Media Helpers** | `flaresolverr` (internal HTTP API for Prowlarr) | **Internal only** |
 | **Edge, DNS & Ops** | `traefik` (v3.8), `adguardhome` (DNS `:53` + DHCPv4 `:67`), `lan-443` (`iptables-legacy` NAT), `ddns-updater`, `speedtest` | **LAN-only** Web UIs (`ddns-updater` & `lan-443` have no UI) |
 | **Backups** | `postgres-backup` (daily `pg_dumpall`) + `backrest` (encrypted, `zstd`-compressed Restic snapshots) | **LAN-only** (`backrest` Web UI) |
 
@@ -46,7 +46,7 @@ Home LAN client ──► AdGuard Home DNS (`*.<BASE_DOMAIN>` -> 192.168.1.200)
 1. **Synology DSM (`192.168.1.200` static IPv4 on `bond0`):**
    - **Container Manager** installed; DSM `DHCP Server` and `DNS Server` packages stopped so `:53` and `:67` are free.
    - **User Home Service** enabled (`Control Panel -> User & Group -> Advanced`) on a non-media storage volume with ample free space so `~/personal-srv-orchestration` lives off DSM's small OS partition and survives DSM updates. Run `git config core.fileMode false` once inside the NAS checkout so DSM's inherited `homes` ACLs (`0755`) do not produce Git mode diffs.
-   - **Environment & host paths:** Copy `.env.example` to `.env` and fill in all values. Pre-create all bind-mounted directories under `DATA_VOLUME_BASE_PATH` and `LOCAL_BACKUP_REPO_PATH` (`dockerd` on DSM does not auto-create missing bind sources; set `1000:1000` ownership on `media_services/seerr/config` and `media_services/maintainerr/data`), and ensure `/run/xtables.lock` exists as a regular file (`sudo touch /run/xtables.lock` if missing).
+   - **Environment & host paths:** Copy `.env.example` to `.env` and fill in all values. Pre-create all bind-mounted directories under `DATA_VOLUME_BASE_PATH` and `LOCAL_BACKUP_REPO_PATH` (`dockerd` on DSM does not auto-create missing bind sources; set `1000:1000` ownership on `media_services/seerr/config`, `media_services/maintainerr/data`, and `media_services/recyclarr/config`), and ensure `/run/xtables.lock` exists as a regular file (`sudo touch /run/xtables.lock` if missing).
 2. **ISP Router & Firewall (`192.168.1.1`):**
    - Port-forward WAN **TCP `443`** -> `192.168.1.200:4443` (and optionally `51413` TCP/UDP -> `192.168.1.200:51413` for Transmission). Never forward `:4444`, and ensure inbound WAN IPv4/IPv6 traffic to `:4444` is blocked.
    - On first start, open AdGuard Home's setup wizard at `http://192.168.1.200:3000`, set its Admin UI port to `:8083`, add the wildcard DNS rewrite (`*.<BASE_DOMAIN> -> 192.168.1.200`), and switch DHCPv4 over cleanly (disable router DHCPv4 as you enable AdGuard DHCPv4 so two DHCP servers are not active at once).
@@ -65,9 +65,9 @@ sudo docker compose -f docker-compose-dsm.yml pull
 sudo docker compose -f docker-compose-dsm.yml up -d --build
 ```
 
-- **Sync TRaSH-Guides profiles to Sonarr/Radarr:** Copy [`recyclarr_config.yml`](recyclarr_config.yml) to `${DATA_VOLUME_BASE_PATH}/media_services/recyclarr/config/recyclarr.yml`, create `secrets.yml` (`sonarr_url`, `sonarr_api_key`, `radarr_url`, `radarr_api_key`), match `Custom 1080p/4k` to your Sonarr/Radarr profile names (note: syncing replaces conflicting custom formats and deletes unmanaged ones), then run:
+- **Sync TRaSH-Guides profiles to Sonarr/Radarr (`recyclarr` v9):** Copy [`recyclarr_config.yml`](recyclarr_config.yml) to `${DATA_VOLUME_BASE_PATH}/media_services/recyclarr/config/recyclarr.yml` (owned by `1000:1000`), create `secrets.yml` (`sonarr_url`, `sonarr_api_key`, `radarr_url`, `radarr_api_key`), and match `Custom 1080p/4k` to your Sonarr/Radarr profile names. `recyclarr` syncs daily at midnight (`TZ`) and exposes a LAN-only Web UI (`RECYCLARR_HOST`), or trigger a manual sync via:
   ```sh
-  sudo docker compose -f docker-compose-dsm.yml run --rm recyclarr sync
+  sudo docker exec recyclarr recyclarr sync
   ```
 - **Rotate PostgreSQL passwords** (`POSTGRES_PASSWORD` in `.env` only initializes an empty cluster):
   - **Superuser / backup role (`POSTGRES_USER`):** Update `.env`, run `sudo docker exec -it postgres psql -U postgres -c "\password <role>"`, and recreate `postgres-backup` (`sudo docker compose -f docker-compose-dsm.yml up -d postgres-backup`).

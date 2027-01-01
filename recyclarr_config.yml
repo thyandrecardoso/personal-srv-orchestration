@@ -1,14 +1,21 @@
-# Reference TRaSH-Guides sync configuration for Recyclarr (`recyclarr` service in `docker-compose-dsm.yml`).
-# Setup before running `sudo docker compose -f docker-compose-dsm.yml run --rm recyclarr sync`:
-# 1. Copy this file to `${DATA_VOLUME_BASE_PATH}/media_services/recyclarr/config/recyclarr.yml`.
+# Reference TRaSH-Guides sync configuration for Recyclarr v9 (`recyclarr` service in `docker-compose-dsm.yml`).
+# Tuned for Direct Play on a Samsung Q85R (`HDR10+` / `HDR10` / `DD+ 5.1`, no Dolby Vision Profile 5 or AV1)
+# and Synology DS920+ (`Intel Celeron J4125` Quick Sync, preferring high-tier UHD/HD Bluray & WEB encodes over Remuxes).
+#
+# Setup on the NAS:
+# 1. Copy this file to `${DATA_VOLUME_BASE_PATH}/media_services/recyclarr/config/recyclarr.yml` (owned by `1000:1000`).
 # 2. Create `${DATA_VOLUME_BASE_PATH}/media_services/recyclarr/config/secrets.yml` with:
 #      sonarr_url: http://sonarr:8989
 #      sonarr_api_key: <your-sonarr-api-key>
 #      radarr_url: http://radarr:7878
 #      radarr_api_key: <your-radarr-api-key>
-# 3. Ensure `quality_profiles[].name` (`Custom 1080p/4k` below) matches an existing profile in Sonarr/Radarr.
-# Warning: `replace_existing_custom_formats: true` and `delete_old_custom_formats: true` overwrite
-# conflicting custom formats and delete custom formats in Sonarr/Radarr not managed by this config.
+# 3. Ensure `assign_scores_to[].name` (`Custom 1080p/4k` below) matches an existing profile in Sonarr/Radarr,
+#    and uncheck `Remux-2160p` / `Remux-1080p` in that profile's allowed qualities if you want to skip Blu-ray Remuxes.
+# 4. Trigger an immediate sync from the Recyclarr Web UI (`https://<RECYCLARR_HOST>`) or via CLI:
+#      sudo docker exec recyclarr recyclarr sync
+#
+# Note: Recyclarr v9 automatically adopts matching existing custom formats by name, and `delete_old_custom_formats: true`
+# deletes previously synced custom formats removed from this file or retired upstream by TRaSH-Guides.
 
 sonarr:
   home-sonarr:
@@ -18,39 +25,58 @@ sonarr:
     quality_definition:
       type: series
 
-    replace_existing_custom_formats: true
     delete_old_custom_formats: true
 
     custom_formats:
       - trash_ids:
-          - 85c61753df5da1fb2aab6f2a47426b09 # - Unwanted: BR-DISK
-          - fbcb31d8dabd2a319072b84fc0b7249c # - Unwanted: Extras
-          - 9c11cd3f07101cdba90a2d81cf0e56b4 # - Unwanted: LQ
-          - e2315f990da2e2cbfc9fa5b7a6fcfe48 # - Unwanted: LQ (Release Title)
-          - 23297a736ca77c0fc8e70f8edd7ee56c # - Unwanted: Upscaled
-          - 47435ece6b99a0b477caf360e79ba0bb # - Unwanted: x265 (HD)
-          - 32b367365729d530ca1c124a0b180c64 # - Unwanted: Bad Dual Groups
-          - 82d40da2bc6923f41e14394075dd4b03 # - Unwanted: No-RlsGroup
-          - e1a997ddb54e3ecbfe06341ad323c458 # - Unwanted: Obfuscated
-          - 06d66ab109d4d2eddb2794d21526d140 # - Unwanted: Retags
-          - d2d299244a92b8a52d4921ce3897a256 # - Wanted: UHD Streaming Cut
-          - 2b239ed870daba8126a53bd5dc8dc1c8 # - Wanted: DV HDR10Plus
-          - a3d82cbef5039f8d295478d28a887159 # - Wanted: HDR10Plus
-          - 3497799d29a085e2ac2df9d468413c94 # - Wanted: HDR10
-          - 3e2c4e748b64a1a1118e0ea3f4cf6875 # - Wanted: HDR
-          - bb019e1cd00f304f80971c965de064dc # - Wanted: HDR (undefined)
-          - 3a4127d8aa781b44120d907f2cd62627 # - Wanted: Hybrid
-          - b735f09d3c025cbb7d75a5d38325b73b # - Wanted: Remaster
-          - d660701077794679fd59e8bdf4ce3a29 # - Wanted: AMZN
-          - f67c9ca88f463a48346062e8ad07713f # - Wanted: ATVP
-          - 77a7b25585c18af08f60b1547bb9b4fb # - Wanted: CC
-          - 89358767a60cc28783cdc3d0be9388a4 # - Wanted: DSNP
-          - a880d6abc21e7c16884f3ae393f84179 # - Wanted: HMAX
-          - 7a235133c87f7da4c8cccceca7e3c7a6 # - Wanted: HBO
-          - d34870697c9db575f17700212167be23 # - Wanted: NF
-          - 43b3cf48cb385cd3eac608ee6bca7f09 # - Wanted: UHD Streaming Boost
+          # --- Unwanted & Hardware-Incompatible Formats ---
+          - 15a05bc7c1a36e2b57fd628f8977e2fc # AV1 (no HW decode on J4125 or Q85R)
+          - 9b27ab6498ec0f31a3353992e19434ca # DV (w/o HDR fallback) (blocks DV Profile 5 WEB-DLs)
+          - 85c61753df5da1fb2aab6f2a47426b09 # BR-DISK
+          - fbcb31d8dabd2a319072b84fc0b7249c # Extras
+          - 9c11cd3f07101cdba90a2d81cf0e56b4 # LQ
+          - e2315f990da2e2cbfc9fa5b7a6fcfe48 # LQ (Release Title)
+          - 23297a736ca77c0fc8e70f8edd7ee56c # Upscaled
+          - 9b64dff695c2115facf1b6ea59c9bd07 # x265 (no HDR/DV) (Golden Rule for combined 1080p/4K)
+          - 32b367365729d530ca1c124a0b180c64 # Bad Dual Groups
+          - 82d40da2bc6923f41e14394075dd4b03 # No-RlsGroup
+          - e1a997ddb54e3ecbfe06341ad323c458 # Obfuscated
+          - 06d66ab109d4d2eddb2794d21526d140 # Retags
 
-        quality_profiles:
+          # --- HDR, Repacks & Editions ---
+          - 505d871304820ba7106b693be6fe4a9e # HDR (HDR10, HDR10+, HLG, PQ, DV w/ HDR10 fallback)
+          - 0c4b99df9206d2cfac3c05ab897dd62a # HDR10+ Boost (native dynamic HDR on Samsung Q85R)
+          - ec8fa7296b64e8cd390a1600981f3923 # Repack/Proper
+          - eb3d5cc0a2be0db205fb823640db6a3c # Repack2
+          - 44e7c4de10ae50265753082e5dc76047 # Repack3
+          - 3a4127d8aa781b44120d907f2cd62627 # Hybrid
+          - b735f09d3c025cbb7d75a5d38325b73b # Remaster
+
+          # --- HQ Release Groups (Bluray & WEB encodes; Remux tiers omitted) ---
+          - d6819cba26b1a6508138d25fb5e32293 # HD Bluray Tier 01
+          - c2216b7b8aa545dc1ce8388c618f8d57 # HD Bluray Tier 02
+          - e6258996055b9fbab7e9cb2f75819294 # WEB Tier 01
+          - 58790d4e2fdcd9733aa7ae68ba2bb503 # WEB Tier 02
+          - d84935abd3f8556dcd51d4f27e22d0a6 # WEB Tier 03
+
+          # --- Streaming Services & Boosts ---
+          - d660701077794679fd59e8bdf4ce3a29 # AMZN
+          - d9e511921c8cedc7282e291b0209cdc5 # ATV
+          - f67c9ca88f463a48346062e8ad07713f # ATVP
+          - 77a7b25585c18af08f60b1547bb9b4fb # CC
+          - 89358767a60cc28783cdc3d0be9388a4 # DSNP
+          - 7a235133c87f7da4c8cccceca7e3c7a6 # HBO
+          - a880d6abc21e7c16884f3ae393f84179 # HMAX
+          - f6cce30f1733d5c8194222a7507909bb # HULU
+          - 0ac24a2a68a9700bcb7eeca8e5cd644c # iT
+          - 81d1fbf600e2540cee87f3a23f9d3c1c # MAX
+          - d34870697c9db575f17700212167be23 # NF
+          - 1656adc6d7bb2c8cca6acfb6592db421 # PCOK
+          - c67a75ae4a1715f2bb4d492755ba4195 # PMTP
+          - 218e93e5702f44a68ad9e3c6ba87d2f0 # HD Streaming Boost
+          - 43b3cf48cb385cd3eac608ee6bca7f09 # UHD Streaming Boost
+
+        assign_scores_to:
           - name: Custom 1080p/4k
 
 
@@ -62,36 +88,52 @@ radarr:
     quality_definition:
       type: movie
 
-    replace_existing_custom_formats: true
     delete_old_custom_formats: true
 
     custom_formats:
       - trash_ids:
-          - b8cd450cbfa689c0259a01d9e29ba3d6 # 3D [Unwanted]
-          - cae4ca30163749b891686f95532519bd # AV1 [Unwanted]
-          - ed38b889b31be83fda192888e2286d83 # BR-DISK [Unwanted]
-          - 0a3f082873eb454bde444150b70253cc # Extras [Unwanted]
-          - e6886871085226c3da1830830146846c # Generated Dynamic HDR [Unwanted]
-          - 90a6f9a284dff5103f6346090e6280c8 # LQ [Unwanted]
-          - e204b80c87be9497a8a6eaff48f72905 # LQ (Release Title) [Unwanted]
-          - 712d74cd88bceb883ee32f773656b1f5 # Sing-Along Versions [Unwanted]
-          - bfd8eb01832d646a0a89c4deb46f8564 # Upscaled [Unwanted]
-          - dc98083864ea246d05a42df0d05f81cc # x265 (HD) [Unwanted]
-          - d6e9318c875905d6cfb5bee961afcea9 # Language: Not Original (Original Only)
-          - 90cedc1fea7ea5d11298bebd3d1d3223 # EVO (no WEBDL)
+          # --- Unwanted & Hardware-Incompatible Formats ---
+          - b8cd450cbfa689c0259a01d9e29ba3d6 # 3D
+          - cae4ca30163749b891686f95532519bd # AV1 (no HW decode on J4125 or Q85R)
+          - 923b6abef9b17f937fab56cfcf89e1f1 # DV (w/o HDR fallback) (blocks DV Profile 5 WEB-DLs)
+          - ed38b889b31be83fda192888e2286d83 # BR-DISK
+          - 0a3f082873eb454bde444150b70253cc # Extras
+          - e6886871085226c3da1830830146846c # Generated Dynamic HDR
+          - c465ccc73923871b3eb1802042331306 # Line/Mic Dubbed
+          - 90a6f9a284dff5103f6346090e6280c8 # LQ
+          - e204b80c87be9497a8a6eaff48f72905 # LQ (Release Title) (includes EVO non-WEBDL)
+          - 712d74cd88bceb883ee32f773656b1f5 # Sing-Along Versions
+          - bfd8eb01832d646a0a89c4deb46f8564 # Upscaled
+          - 839bea857ed2c0a8e084f3cbdbd65ecb # x265 (no HDR/DV) (Golden Rule for combined 1080p/4K)
+          - d6e9318c875905d6cfb5bee961afcea9 # Language: Not Original
+          - b6832f586342ef70d9c128d40c07b872 # Bad Dual Groups
           - ae9b7c9ebde1f3bd336a8cbd1ec4c5e5 # No-RlsGroup
-          - 923b6abef9b17f937fab56cfcf89e1f1 # DV (WEBDL)
-          - 3a3ff47579026e76d6504ebea39390de # Remux Tier 01
-          - b974a6cd08c1066250f1f177d7aa1225 # HDR10+
-          - dfb86d5941bc9075d6af23b09c2aeecd # HDR10
-          - e61e28db95d22bedcadf030b8f156d96 # HDR
-          - 2a4d9069cc1fe3242ff9bdaebed239bb # HDR (undefined)
+          - 7357cf5161efbf8c4d5d0c30b4815ee2 # Obfuscated
+          - 5c44f52a8714fdd79bb4d98e2673be1f # Retags
+
+          # --- HDR, Repacks & Editions ---
+          - 493b6d1dbec3c3364c59d7607f7e3405 # HDR (HDR10, HDR10+, HLG, PQ, DV w/ HDR10 fallback)
+          - caa37d0df9c348912df1fb1d88f9273a # HDR10+ Boost (native dynamic HDR on Samsung Q85R)
+          - e7718d7a3ce595f289bfee26adc178f5 # Repack/Proper
+          - ae43b294509409a6a13919dedd4764c4 # Repack2
+          - 5caaaa1c08c1742aa4342d8c4cc463f2 # Repack3
           - eca37840c13c6ef2dd0262b141a5482f # 4K Remaster
           - 0f12c086e289cf966fa5948eac571f44 # Hybrid
           - 570bc9ebecd92723d2d21500f4be314c # Remaster
           - 957d0f44b592285f26449575e8b1167e # Special Edition
-          - b6832f586342ef70d9c128d40c07b872 # Bad Dual Groups
-          - b17886cb4158d9fea189859409975758 # HDR10+ Boost
 
-        quality_profiles:
+          # --- HQ Release Groups & High-Bitrate WEB (Remux tiers omitted) ---
+          - 4d74ac4c4db0b64bff6ce0cffef99bf0 # UHD Bluray Tier 01
+          - a58f517a70193f8e578056642178419d # UHD Bluray Tier 02
+          - e71939fae578037e7aed3ee219bbe7c1 # UHD Bluray Tier 03
+          - ed27ebfef2f323e964fb1f61391bcb35 # HD Bluray Tier 01
+          - c20c8647f2746a1f4c4262b0fbbeeeae # HD Bluray Tier 02
+          - 5608c71bcebba0a5e666223bae8c9227 # HD Bluray Tier 03
+          - c20f169ef63c5f40c2def54abaf4438e # WEB Tier 01
+          - 403816d65392c79236dcb6dd591aeda4 # WEB Tier 02
+          - af94e0fe497124d1f9ce732069ec8c3b # WEB Tier 03
+          - 2a6039655313bf5dab1e43523b62c374 # MA
+          - cc5e51a9e85a6296ceefe097a77f12f4 # BCORE
+
+        assign_scores_to:
           - name: Custom 1080p/4k
