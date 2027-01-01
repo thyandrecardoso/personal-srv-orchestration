@@ -564,11 +564,11 @@ services:
       - 8.8.4.4
 
   # Scheduled WAN throughput history & dashboard every 2 hours (LAN-only).
-  # `init: true` ensures short-lived PHP scheduler child processes are reaped immediately.
+  # Note: LinuxServer (`lscr.io/linuxserver/*`) images use `s6-overlay` v3 (`s6-overlay-suexec`),
+  # which reaps child processes itself and requires PID 1 — do NOT set `init: true` here.
   speedtest:
     image: lscr.io/linuxserver/speedtest-tracker:latest
     container_name: speedtest
-    init: true
     restart: unless-stopped
     logging: *default-logging
     expose:
